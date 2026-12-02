@@ -4,7 +4,7 @@
 # The base image is OSS-Fuzz's Rust builder: clang, libFuzzer, a nightly
 # toolchain and cargo-fuzz. `v1` is a moving tag; the digest is the pin, and
 # Dependabot moves it.
-FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:3428d0a90b1e7efbe2ba947bd1d0c9a70594986b4b6553804547f1fb24cfc92f
+FROM gcr.io/oss-fuzz-base/base-builder-rust:v1@sha256:99ce521d18330119973205ac941a46f3aa5a1b13eb41d193127d1a1321e95c84
 # cmake for ZeroMQ; flex, bison and xz for libpcap (tools/libpcap-static.sh).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake flex bison xz-utils \
