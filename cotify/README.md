@@ -59,8 +59,9 @@ detail:
 
 Each detail accepts `value` for a constant or `field` for a scalar from the
 message. Optional `values` translates the field through a lookup. Optional
-`default` handles missing, null, empty, or unmatched values. Without a
-resolved value the element is omitted. Details use `contact`, `__group`,
+`default` handles missing, null, empty, unmatched, non-scalar, or XML 1.0-invalid
+values. If no valid value resolves, the event is still emitted with that element
+omitted. Details use `contact`, `__group`,
 `takv`, and `marti/dest` respectively. The recipient element labels the
 intended recipient in the event. Sink destinations still select where
 first-bite sends it.

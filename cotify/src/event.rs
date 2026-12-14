@@ -34,8 +34,6 @@ pub enum CotError {
     NotScalar { field: String },
     #[error("field `{field}` is not a number: {value:?}")]
     NotANumber { field: String, value: String },
-    #[error("CoT detail `{detail}` contains a character forbidden by XML 1.0")]
-    InvalidDetailCharacter { detail: &'static str },
     #[error("cannot write the event: {0}")]
     Xml(String),
 }
@@ -98,29 +96,12 @@ impl Mapping {
             ),
         };
         let details = [
-            (
-                "callsign",
-                "contact",
-                "callsign",
-                self.detail.callsign.as_ref(),
-            ),
-            ("group", "__group", "name", self.detail.group.as_ref()),
-            (
-                "sender_software",
-                "takv",
-                "platform",
-                self.detail.sender_software.as_ref(),
-            ),
-            (
-                "recipient",
-                "dest",
-                "callsign",
-                self.detail.recipient.as_ref(),
-            ),
+            ("contact", "callsign", self.detail.callsign.as_ref()),
+            ("__group", "name", self.detail.group.as_ref()),
+            ("takv", "platform", self.detail.sender_software.as_ref()),
+            ("dest", "callsign", self.detail.recipient.as_ref()),
         ]
-        .into_iter()
-        .map(|(detail, tag, attr, spec)| Ok((tag, attr, resolve_detail(detail, spec, message)?)))
-        .collect::<Result<Vec<_>, CotError>>()?;
+        .map(|(tag, attr, spec)| (tag, attr, resolve_detail(spec, message)));
         let cot_xml_string = event_xml_with_details(
             self.form,
             &uid,
@@ -168,35 +149,36 @@ fn capture_time(record: &Value) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(seconds, nanos as u32)
 }
 
-fn resolve_detail(
-    detail: &'static str,
-    spec: Option<&DetailValue>,
-    message: &Map<String, Value>,
-) -> Result<Option<String>, CotError> {
-    let resolved = match spec {
-        None => None,
-        Some(DetailValue::Constant { value }) => Some(value.clone()),
-        Some(DetailValue::Field {
+fn resolve_detail(spec: Option<&DetailValue>, message: &Map<String, Value>) -> Option<String> {
+    match spec? {
+        DetailValue::Constant { value } => valid_detail(value).then(|| value.clone()),
+        DetailValue::Field {
             field,
             values,
             default,
-        }) => match text(message, field) {
-            Ok(value) if !value.is_empty() => match values {
-                Some(lookup) => lookup.get(&value).or(default.as_ref()).cloned(),
+        } => text(message, field)
+            .ok()
+            .filter(|value| valid_detail(value))
+            .and_then(|value| match values {
+                Some(lookup) => lookup
+                    .get(&value)
+                    .filter(|value| valid_detail(value))
+                    .cloned(),
                 None => Some(value),
-            },
-            Ok(_) | Err(CotError::MissingField { .. }) => default.clone(),
-            Err(error) => return Err(error),
-        },
-    };
-    if resolved.as_ref().is_some_and(|value| {
-        value.chars().any(|ch| {
-            !matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-        })
-    }) {
-        return Err(CotError::InvalidDetailCharacter { detail });
+            })
+            .or_else(|| {
+                default
+                    .as_ref()
+                    .filter(|value| valid_detail(value))
+                    .cloned()
+            }),
     }
-    Ok(resolved.filter(|value| !value.is_empty()))
+}
+
+fn valid_detail(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|ch| {
+        matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+    })
 }
 
 /// Turn one published record (the JSON of a packet with its decoded `message`)
@@ -802,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn all_detail_mappings_reject_xml_forbidden_characters() {
+    fn invalid_optional_details_without_defaults_are_omitted() {
         for detail in ["callsign", "group", "sender_software", "recipient"] {
             let mapping = mapping(&format!(
                 "uid: [id]\ntype: {{ value: a-f-G }}\nposition: {{ geodetic: [lat, lon, alt] }}\n\
@@ -810,11 +792,29 @@ mod tests {
             ));
             let message =
                 object(json!({"id": "WX", "lat": 45, "lon": -90, "alt": 12, "label": "A\u{1}B"}));
-            assert!(matches!(
-                mapping.event(&message, noon()),
-                Err(CotError::InvalidDetailCharacter { detail: actual }) if actual == detail
-            ));
+            let xml = mapping.event(&message, noon()).unwrap().cot_xml_string;
+            assert!(xml.ends_with("<detail/></event>"), "{xml}");
         }
+    }
+
+    #[test]
+    fn invalid_optional_details_use_only_valid_defaults() {
+        let mapping = mapping(
+            "uid: [id]\ntype: { value: a-f-G }\nposition: { geodetic: [lat, lon, alt] }\n\
+             detail:\n  callsign: { field: label, default: WX }\n\
+             \x20 group: { field: affiliation, values: { friendly: \"A\\u0001B\" }, default: Cyan }\n\
+             \x20 sender_software: { value: \"A\\u0001B\" }\n\
+             \x20 recipient: { field: destination, default: \"A\\u0001B\" }\n",
+        );
+        let message = object(json!({"id": "WX", "lat": 45, "lon": -90, "alt": 12,
+                                    "label": ["not a scalar"], "affiliation": "friendly"}));
+        let xml = mapping.event(&message, noon()).unwrap().cot_xml_string;
+        assert!(
+            xml.ends_with(
+                r#"<detail><contact callsign="WX"/><__group name="Cyan" role="Team Member"/></detail></event>"#
+            ),
+            "{xml}"
+        );
     }
 
     #[test]
