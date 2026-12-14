@@ -308,8 +308,11 @@ which the image declares by number, `10001:10001`, so Kubernetes can enforce
 `runAsNonRoot: true` without a `runAsUser` of your own. Started with no
 arguments, it prints the options of `mind` and exits.
 
+The commands below use the image for release 1.1.0. Use the same tag for
+the pull and both verification commands.
+
 ```bash
-docker pull ghcr.io/usareur-af/first-bite:<version>
+docker pull ghcr.io/usareur-af/first-bite:1.1.0
 ```
 
 | Tag | Is |
@@ -326,10 +329,10 @@ beside it and by GitHub. Check them before running an image you did not build:
 
 ```bash
 # Built by this repository's release workflow, from the commit of the tag.
-gh attestation verify oci://ghcr.io/usareur-af/first-bite:<version> --repo USAREUR-AF/first-bite
+gh attestation verify oci://ghcr.io/usareur-af/first-bite:1.1.0 --repo USAREUR-AF/first-bite
 
 # The SPDX SBOM attested to the same image.
-gh attestation verify oci://ghcr.io/usareur-af/first-bite:<version> --repo USAREUR-AF/first-bite \
+gh attestation verify oci://ghcr.io/usareur-af/first-bite:1.1.0 --repo USAREUR-AF/first-bite \
     --predicate-type https://spdx.dev/Document/v2.3
 ```
 
