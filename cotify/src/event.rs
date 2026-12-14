@@ -34,6 +34,8 @@ pub enum CotError {
     NotScalar { field: String },
     #[error("field `{field}` is not a number: {value:?}")]
     NotANumber { field: String, value: String },
+    #[error("CoT detail `{detail}` contains a character forbidden by XML 1.0")]
+    InvalidDetailCharacter { detail: &'static str },
     #[error("cannot write the event: {0}")]
     Xml(String),
 }
@@ -96,13 +98,28 @@ impl Mapping {
             ),
         };
         let details = [
-            ("contact", "callsign", self.detail.callsign.as_ref()),
-            ("__group", "name", self.detail.group.as_ref()),
-            ("takv", "platform", self.detail.sender_software.as_ref()),
-            ("dest", "callsign", self.detail.recipient.as_ref()),
+            (
+                "callsign",
+                "contact",
+                "callsign",
+                self.detail.callsign.as_ref(),
+            ),
+            ("group", "__group", "name", self.detail.group.as_ref()),
+            (
+                "sender_software",
+                "takv",
+                "platform",
+                self.detail.sender_software.as_ref(),
+            ),
+            (
+                "recipient",
+                "dest",
+                "callsign",
+                self.detail.recipient.as_ref(),
+            ),
         ]
         .into_iter()
-        .map(|(tag, attr, spec)| Ok((tag, attr, resolve_detail(spec, message)?)))
+        .map(|(detail, tag, attr, spec)| Ok((tag, attr, resolve_detail(detail, spec, message)?)))
         .collect::<Result<Vec<_>, CotError>>()?;
         let cot_xml_string = event_xml_with_details(
             self.form,
@@ -152,6 +169,7 @@ fn capture_time(record: &Value) -> Option<DateTime<Utc>> {
 }
 
 fn resolve_detail(
+    detail: &'static str,
     spec: Option<&DetailValue>,
     message: &Map<String, Value>,
 ) -> Result<Option<String>, CotError> {
@@ -171,6 +189,13 @@ fn resolve_detail(
             Err(error) => return Err(error),
         },
     };
+    if resolved.as_ref().is_some_and(|value| {
+        value.chars().any(|ch| {
+            !matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+        })
+    }) {
+        return Err(CotError::InvalidDetailCharacter { detail });
+    }
     Ok(resolved.filter(|value| !value.is_empty()))
 }
 
@@ -774,6 +799,22 @@ mod tests {
             mapping.record_event_at(&record.to_string(), noon()),
             Err(CotError::InvalidCaptureTime)
         ));
+    }
+
+    #[test]
+    fn all_detail_mappings_reject_xml_forbidden_characters() {
+        for detail in ["callsign", "group", "sender_software", "recipient"] {
+            let mapping = mapping(&format!(
+                "uid: [id]\ntype: {{ value: a-f-G }}\nposition: {{ geodetic: [lat, lon, alt] }}\n\
+                 detail:\n  {detail}: {{ field: label }}\n"
+            ));
+            let message =
+                object(json!({"id": "WX", "lat": 45, "lon": -90, "alt": 12, "label": "A\u{1}B"}));
+            assert!(matches!(
+                mapping.event(&message, noon()),
+                Err(CotError::InvalidDetailCharacter { detail: actual }) if actual == detail
+            ));
+        }
     }
 
     #[test]

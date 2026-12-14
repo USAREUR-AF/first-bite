@@ -283,6 +283,23 @@ mod tests {
     }
 
     #[test]
+    fn invalid_rate_and_flat_details_are_rejected() {
+        let with_options = |options: &str| {
+            parse(&format!(
+                "uid: [id]\ntype: {{ value: a-f-G }}\nposition: {{ geodetic: [a, b, c] }}\n{options}"
+            ))
+        };
+        assert!(with_options("message_rate_hz: 0\n")
+            .unwrap_err()
+            .contains(&MappingError::ZeroMessageRate.to_string()));
+        assert!(
+            with_options("form: flat\ndetail:\n  callsign: { value: WX }\n")
+                .unwrap_err()
+                .contains(&MappingError::DetailInFlatForm.to_string())
+        );
+    }
+
+    #[test]
     fn looked_up_type_and_ecef_position() {
         let mapping = parse(
             "uid: [sensor, contact]\n\
