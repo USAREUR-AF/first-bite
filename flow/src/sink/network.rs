@@ -137,7 +137,7 @@ impl Payload {
                 let event = mapping.record_event_at(record, now)?;
                 if !stream && event.cot_xml_string.len() > MAX_DATAGRAM {
                     let mut without_details = mapping.as_ref().clone();
-                    without_details.detail = Box::default();
+                    *without_details.detail = Default::default();
                     return Ok(without_details
                         .record_event_at(record, now)?
                         .cot_xml_string
