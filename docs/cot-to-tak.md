@@ -23,7 +23,9 @@ One event per record, built by the mapping under `cot:`
 <event version="2.0" uid="KX7" type="a-f-G" time="2026-11-15T15:56:11.709165450+00:00" start="2026-11-15T15:56:11.709165450+00:00" stale="2026-11-15T16:06:11.709165450+00:00" how="m-g" access="Undefined"><point lat="64.8378" lon="-147.7164" hae="136.5" ce="9999999" le="9999999"/><detail/></event>
 ```
 
-On `udp` each event is one datagram. On `tcp` the events follow one another on
+On `udp` each event is one datagram. If a `cot:` event exceeds 65,507 bytes,
+the sink retries encoding without optional details. A base event that still
+exceeds the limit is rejected. On `tcp` the events follow one another on
 the connection with nothing between them, which is the form a TAK server's
 streaming input reads.
 

@@ -132,10 +132,19 @@ impl Payload {
                 }
                 Ok(bytes)
             }
-            Payload::Cot(mapping) => Ok(mapping
-                .record_event_at(record, Utc::now())?
-                .cot_xml_string
-                .into_bytes()),
+            Payload::Cot(mapping) => {
+                let now = Utc::now();
+                let event = mapping.record_event_at(record, now)?;
+                if !stream && event.cot_xml_string.len() > MAX_DATAGRAM {
+                    let mut without_details = mapping.as_ref().clone();
+                    without_details.detail = Box::default();
+                    return Ok(without_details
+                        .record_event_at(record, now)?
+                        .cot_xml_string
+                        .into_bytes());
+                }
+                Ok(event.cot_xml_string.into_bytes())
+            }
             #[cfg(feature = "goat-transformers")]
             Payload::Xf(xf) => Ok(xf.convert_at(record, Utc::now())?.text.into_bytes()),
         }
