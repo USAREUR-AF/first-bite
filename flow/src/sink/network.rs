@@ -132,17 +132,10 @@ impl Payload {
                 }
                 Ok(bytes)
             }
-            Payload::Cot(mapping) => {
-                let record: serde_json::Value = serde_json::from_str(record)?;
-                let message = record
-                    .get("message")
-                    .and_then(serde_json::Value::as_object)
-                    .ok_or(cotify::CotError::NoMessage)?;
-                Ok(mapping
-                    .event(message, Utc::now())?
-                    .cot_xml_string
-                    .into_bytes())
-            }
+            Payload::Cot(mapping) => Ok(mapping
+                .record_event_at(record, Utc::now())?
+                .cot_xml_string
+                .into_bytes()),
             #[cfg(feature = "goat-transformers")]
             Payload::Xf(xf) => Ok(xf.convert_at(record, Utc::now())?.text.into_bytes()),
         }
