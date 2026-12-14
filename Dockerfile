@@ -10,7 +10,7 @@
 # and the runtime are the same Debian release so the binaries find the glibc
 # and libpcap they were linked against.
 
-FROM rust:1.100.0-trixie@sha256:e19840879045c951c905d0eaa9887f3439c62000e429963371b376bac8d38c31 AS builder
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS builder
 # The image's toolchain, not the channel named in rust-toolchain.toml, so the
 # build downloads no second toolchain.
 ENV RUSTUP_TOOLCHAIN=1.100.0
