@@ -75,7 +75,7 @@ pub struct Mapping {
     /// An alternative to an explicit stale duration, in messages per second.
     pub message_rate_hz: Option<NonZeroU32>,
     pub time_source: TimeSource,
-    pub detail: DetailMapping,
+    pub detail: Box<DetailMapping>,
     /// The XML the event is written as.
     pub form: Form,
 }
@@ -194,7 +194,7 @@ impl TryFrom<RawMapping> for Mapping {
                 .filter(|_| raw.stale_minutes.is_none())
                 .and_then(NonZeroU32::new),
             time_source: raw.time_source,
-            detail: raw.detail,
+            detail: Box::new(raw.detail),
             form: raw.form,
         })
     }
