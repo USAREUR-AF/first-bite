@@ -13,9 +13,7 @@
 [![cargo-deny](https://github.com/USAREUR-AF/first-bite/actions/workflows/cargo-deny.yml/badge.svg?branch=main)](https://github.com/USAREUR-AF/first-bite/actions/workflows/cargo-deny.yml)
 [![licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 [![docs](https://img.shields.io/badge/docs-usareur--af.github.io-blue.svg)](https://usareur-af.github.io/first-bite/)
-<!-- To add when the first release exists (docs/security/scorecard.md):
-[![release](https://img.shields.io/github/v/release/USAREUR-AF/first-bite?sort=semver)](https://github.com/USAREUR-AF/first-bite/releases/latest)
--->
+[![release](https://img.shields.io/github/v/release/USAREUR-AF/first-bite?sort=semver)](https://github.com/USAREUR-AF/first-bite/releases)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
@@ -37,6 +35,9 @@ level every path is held to (TLS or mutual TLS, minimum TLS version, hybrid
 post-quantum key exchange, the FIPS module). `mind` refuses to start when a
 path cannot meet it. [docs/security/transport.md](docs/security/transport.md)
 is the guide.
+
+[Try the weather-station dictionary](#try-it) with the supplied test
+vectors or [install a release](#install-a-release).
 
 The name says what it does: it takes the first bite of every byte while it is
 still on the wire, before the addressee does, and takes nothing from it. It
@@ -176,8 +177,9 @@ its timestamps and its distance from a reference clock. `sntp pool.ntp.org`,
 
 ## Install a release
 
-Download the archive for the machine from the releases page; none needs a
-package installed first. [docs/deployment.md](docs/deployment.md) has the
+Choose the archive for your machine on the
+[releases page](https://github.com/USAREUR-AF/first-bite/releases).
+The archives need no additional packages. [docs/deployment.md](docs/deployment.md) has the
 installer, the layout of each archive and how they are built.
 
 | Platform | Archive | Status |
@@ -189,9 +191,11 @@ installer, the layout of each archive and how they are built.
 | iOS, iPadOS, Android, a browser | none: the `bite` library compiles for them | compile-checked; no application built |
 | a container host, x86-64 or 64-bit Arm | the image `ghcr.io/usareur-af/first-bite:<version>` | x86-64 built and run on the build host; Arm, and publishing, built in CI, not run |
 
+For example, to pull and verify the 1.1.0 image, use Docker and the GitHub CLI.
+
 ```bash
-docker pull ghcr.io/usareur-af/first-bite:<version>
-gh attestation verify oci://ghcr.io/usareur-af/first-bite:<version> --repo USAREUR-AF/first-bite
+docker pull ghcr.io/usareur-af/first-bite:1.1.0
+gh attestation verify oci://ghcr.io/usareur-af/first-bite:1.1.0 --repo USAREUR-AF/first-bite
 ```
 
 The second command checks the image's signed build provenance.
