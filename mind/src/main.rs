@@ -111,6 +111,27 @@ fn start(opt: Opt) -> Result<bool, StartError> {
 
     let replaying_file = opt.pcap_file.is_some();
     let mut source = open_source(&opt)?;
+    if let Some(path) = &opt.records_file {
+        let mut output = OutputFile::json_lines(path)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(seconds) = opt.capture_seconds {
+            let deadline_stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(seconds));
+                deadline_stop.store(true, Ordering::Relaxed);
+            });
+        }
+        info!("reading from {}", source.describe());
+        mind::run(
+            source.as_mut(),
+            &pipeline,
+            &mut |_: &PacketInfoWithParsedMessage, _: &str| {},
+            Some(&mut output),
+            None,
+            &stop,
+        )?;
+        return Ok(true);
+    }
     let (writer, slice_publisher) = slices(&opt)?;
     if let Some(writer) = writer {
         source = Box::new(TeeSource::new(source, writer));

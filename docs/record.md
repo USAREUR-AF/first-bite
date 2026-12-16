@@ -152,5 +152,60 @@ python3 mocks/echo/echo.py &        # or your consumer
 tools/replay-records.py examples/weather-station.records.jsonl http://127.0.0.1:5001/records --rate 5
 ```
 
+### Compare decoded recordings
+
+The file comparison is built. Save both decoded streams as JSON Lines with the
+same dictionary and version, then run `tools/compare-records.py`. Use one or
+more `--key` flags to identify each observation uniquely. A duplicate or missing
+key is an input error. The report compares fields under `message`. It counts
+order changes by comparing the positions of matched records after excluding
+missing and extra records.
+
+The synthetic weather-station recording has one record per capture second, so
+the capture second works as a key for this example. For separate live
+recordings, prefer a sequence number or another stable value carried by the
+observations.
+
+```bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+source = Path("examples/weather-station.records.jsonl")
+records = [json.loads(line) for line in source.read_text().splitlines()]
+records[0]["message"]["uptime"] += 1
+with Path("altered.records.jsonl").open("w") as output:
+    for record in records:
+        print(json.dumps(record), file=output)
+PY
+python3 tools/compare-records.py examples/weather-station.records.jsonl \
+  altered.records.jsonl --key timestamp.secs_since_epoch
+```
+
+The report lists one changed record with a difference in `uptime`. JSON goes
+to standard output and the one-line summary goes to standard error. Exit
+status 0 means no differences, 1 means differences, and 2 means invalid input
+or an execution error. Supply `--late-ms` to flag matched records whose
+candidate capture time exceeds the baseline by more than that threshold.
+Use synchronized clocks for this measurement.
+
+The comparison command also runs `mind` to decode packet captures and live
+sources. Give it the same dictionary directory for both sides. Use
+`pcap:FILE` for a capture, `iface:NAME` for a live capture interface, or
+`mock:ADDR` for the loopback test input that accepts synthetic Ethernet frames
+over UDP. Any of these can be paired with a JSON Lines file. Both live readers
+start concurrently and each runs for `--capture-seconds` after opening its input.
+Choose a capture window long enough to include the observations on both sides.
+
+```bash
+python3 tools/compare-records.py \
+  pcap:examples/weather-station.pcap pcap:examples/weather-station.pcap \
+  --mind target/debug/mind --dictionary dictionaries/weather-station \
+  --key timestamp.secs_since_epoch
+```
+
+In this mode, `mind` writes local JSON Lines files without starting publishers
+or subscribers. The comparator removes its temporary files when it exits.
+
 Sizes and encode times are in [performance.md](performance.md#record-size-and-encoding).
 The goat sink writes JSON only ([goat/contract.md](goat/contract.md)).

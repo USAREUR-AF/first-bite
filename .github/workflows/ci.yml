@@ -148,6 +148,11 @@ jobs:
           shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
+      - name: Compare decoded files and capture sources
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p mind
+          FIRST_BITE_TEST_MIND=target/debug/mind python3 tools/test_compare_records.py
       - name: Shipped dictionaries pass every gate
         run: |
           for d in dictionaries/*/; do

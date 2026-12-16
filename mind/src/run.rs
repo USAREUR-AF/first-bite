@@ -9,6 +9,7 @@ use log::{debug, info, log_enabled, warn, Level};
 use serde::Serialize;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,7 @@ pub struct Stats {
 /// The file `--output` writes: one pretty-printed record after another.
 pub struct OutputFile {
     writer: BufWriter<File>,
+    json_lines: bool,
 }
 
 impl OutputFile {
@@ -65,11 +67,27 @@ impl OutputFile {
         info!("writing records to {path}");
         Ok(OutputFile {
             writer: BufWriter::new(file),
+            json_lines: false,
         })
     }
 
-    fn write(&mut self, record: &PacketInfoWithParsedMessage) -> Result<(), Error> {
-        serde_json::to_writer_pretty(&mut self.writer, record)?;
+    pub fn json_lines(path: &Path) -> Result<Self, Error> {
+        let file = create_private(path).map_err(|source| Error::OutputFile {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Ok(Self {
+            writer: BufWriter::new(file),
+            json_lines: true,
+        })
+    }
+
+    fn write(&mut self, record: &PacketInfoWithParsedMessage, json: &str) -> Result<(), Error> {
+        if self.json_lines {
+            self.writer.write_all(json.as_bytes())?;
+        } else {
+            serde_json::to_writer_pretty(&mut self.writer, record)?;
+        }
         self.writer.write_all(b"\n")?;
         Ok(())
     }
@@ -82,7 +100,7 @@ impl OutputFile {
 /// Create or truncate `path` for writing. The file holds records, so on Unix
 /// it is created readable by its owner and group only, whatever the umask
 /// allows beyond that.
-fn create_private(path: &str) -> std::io::Result<File> {
+fn create_private(path: impl AsRef<Path>) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -149,7 +167,7 @@ pub fn run(
             }
             sink.publish(&record, &json);
             if let Some(output) = output.as_deref_mut() {
-                output.write(&record)?;
+                output.write(&record, &json)?;
             }
         }
     }
