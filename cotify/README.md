@@ -27,7 +27,7 @@ form: event                       # optional, default event; or flat
 | `type.field`, `type.values`, `type.default` | The CoT type is `values[<value of field>]`, or `default` when the value is not listed. |
 | `position.geodetic` | Three field names: latitude and longitude in degrees, altitude in metres above the WGS 84 ellipsoid. |
 | `position.ecef` | Three field names: WGS 84 Earth-centred, Earth-fixed x, y, z in metres. Converted to latitude, longitude and height. |
-| `time_source` | `conversion` (default) uses the time the event is built. `capture` uses the record's epoch seconds and nanoseconds. A missing or invalid capture timestamp is an error. |
+| `time_source` | `conversion` (default) uses the time the event is built. `capture` uses the record's epoch seconds and nanoseconds. A missing or invalid capture timestamp is an error. The event time and stale time must fall in years 0001 through 9999. |
 | `stale_minutes` | Explicit lifetime in minutes from the selected event time. Defaults to 60 minutes when neither lifetime option is present. |
 | `message_rate_hz` | Optional positive whole-number message rate. When `stale_minutes` is absent, the lifetime is one message interval rounded up to a millisecond. Replay speed has no effect on lifetime. |
 | `form` | `event` (default): a complete CoT 2.0 event with a `<point>` element. `flat`: one unclosed `<event>` start tag with the position as attributes, which is what releases before this key wrote. |

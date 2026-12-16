@@ -1,7 +1,7 @@
 //! Build the Cursor-on-Target event for one decoded message.
 
 use crate::mapping::{DetailValue, EventType, Form, Mapping, Position, TimeSource, UNKNOWN_ERROR};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Utc};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::Writer;
 use serde::Serialize;
@@ -26,6 +26,8 @@ pub enum CotError {
     NoMessage,
     #[error("capture time requires a valid record timestamp with epoch seconds and nanoseconds")]
     InvalidCaptureTime,
+    #[error("the event time is outside the supported year range (0001–9999)")]
+    InvalidEventTime,
     #[error("the event end time is outside the supported range")]
     InvalidStaleTime,
     #[error("field `{field}` is missing from the message")]
@@ -53,6 +55,9 @@ impl Mapping {
         message: &Map<String, Value>,
         now: DateTime<Utc>,
     ) -> Result<CotEvent, CotError> {
+        if !(1..=9999).contains(&now.year()) {
+            return Err(CotError::InvalidEventTime);
+        }
         let uid = self
             .uid
             .iter()
@@ -76,6 +81,7 @@ impl Mapping {
         };
         let stale = now
             .checked_add_signed(duration)
+            .filter(|stale| (1..=9999).contains(&stale.year()))
             .ok_or(CotError::InvalidStaleTime)?;
         let time = now.to_rfc3339();
         let stale = stale.to_rfc3339();
@@ -815,6 +821,36 @@ mod tests {
             ),
             "{xml}"
         );
+    }
+
+    #[test]
+    fn capture_and_expiry_must_fit_the_cot_year_range() {
+        let mapping = mapping(
+            "uid: [id]\ntype: { value: a-f-G }\nposition: { geodetic: [lat, lon, alt] }\ntime_source: capture\n",
+        );
+        let build = |seconds: i64| {
+            let record = json!({
+                "timestamp": {"secs_since_epoch": seconds, "nanos_since_epoch": 0},
+                "message": {"id": "WX", "lat": 45, "lon": -90, "alt": 12},
+            });
+            mapping.record_event_at(&record.to_string(), noon())
+        };
+        let event = build(253_402_297_199).unwrap();
+        assert!(event
+            .cot_xml_string
+            .contains(r#"stale="9999-12-31T23:59:59+00:00""#));
+        assert!(matches!(
+            build(253_402_297_200),
+            Err(CotError::InvalidStaleTime)
+        ));
+        assert!(matches!(
+            build(253_402_300_800),
+            Err(CotError::InvalidEventTime)
+        ));
+        assert!(matches!(
+            build(-62_135_596_801),
+            Err(CotError::InvalidEventTime)
+        ));
     }
 
     #[test]

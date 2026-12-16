@@ -179,13 +179,14 @@ async fn udp_sends_one_cot_event_per_datagram_to_every_destination() {
 }
 
 #[tokio::test]
-async fn udp_omits_optional_cot_details_when_the_encoded_event_is_too_large() {
+async fn udp_keeps_the_cot_recipient_when_other_details_are_too_large() {
     let (listener, port) = udp_listener();
     let sink = sink(&format!(
-        "    subscriber_type: udp\n    destinations:\n      - address: \"127.0.0.1:{port}\"\n{COT}      detail:\n        callsign: {{ field: label }}\n"
+        "    subscriber_type: udp\n    destinations:\n      - address: \"127.0.0.1:{port}\"\n{COT}      detail:\n        callsign: {{ field: label }}\n        recipient: {{ field: destination }}\n"
     ));
     let mut record: serde_json::Value = serde_json::from_str(POSITION).unwrap();
     record["message"]["label"] = "KX7 & friends".into();
+    record["message"]["destination"] = "Alpha".into();
     sink.send("WX/Position", &record.to_string()).await.unwrap();
     let (datagram, _) = receive(&listener);
     assert!(std::str::from_utf8(&datagram)
@@ -197,10 +198,12 @@ async fn udp_omits_optional_cot_details_when_the_encoded_event_is_too_large() {
     sink.send("WX/Position", &record.to_string()).await.unwrap();
     let (datagram, _) = receive(&listener);
     assert_position_event(&datagram);
-    assert!(datagram.ends_with(b"<detail/></event>"));
+    assert!(
+        datagram.ends_with(br#"<detail><marti><dest callsign="Alpha"/></marti></detail></event>"#)
+    );
     assert_eq!((sink.stats()[0].sent, sink.stats()[0].failed), (2, 0));
 
-    record["message"]["station_id"] = "X".repeat(66_000).into();
+    record["message"]["destination"] = "X".repeat(66_000).into();
     let error = sink
         .send("WX/Position", &record.to_string())
         .await

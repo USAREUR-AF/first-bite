@@ -24,8 +24,8 @@ One event per record, built by the mapping under `cot:`
 ```
 
 On `udp` each event is one datagram. If a `cot:` event exceeds 65,507 bytes,
-the sink retries encoding without optional details. A base event that still
-exceeds the limit is rejected. On `tcp` the events follow one another on
+the sink retries encoding with the addressed recipient as the only detail.
+If the event still exceeds the limit, the sink rejects it. On `tcp` the events follow one another on
 the connection with nothing between them, which is the form a TAK server's
 streaming input reads.
 
