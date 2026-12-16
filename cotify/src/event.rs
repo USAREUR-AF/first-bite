@@ -1,7 +1,7 @@
 //! Build the Cursor-on-Target event for one decoded message.
 
-use crate::mapping::{EventType, Form, Mapping, Position, UNKNOWN_ERROR};
-use chrono::{DateTime, Duration, Utc};
+use crate::mapping::{DetailValue, EventType, Form, Mapping, Position, TimeSource, UNKNOWN_ERROR};
+use chrono::{DateTime, Datelike, Duration, Utc};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::Writer;
 use serde::Serialize;
@@ -24,6 +24,12 @@ pub enum CotError {
     Record(#[from] serde_json::Error),
     #[error("record carries no decoded message")]
     NoMessage,
+    #[error("capture time requires a valid record timestamp with epoch seconds and nanoseconds")]
+    InvalidCaptureTime,
+    #[error("the event time is outside the supported year range (0001–9999)")]
+    InvalidEventTime,
+    #[error("the event end time is outside the supported range")]
+    InvalidStaleTime,
     #[error("field `{field}` is missing from the message")]
     MissingField { field: String },
     #[error("field `{field}` is not a single value")]
@@ -34,7 +40,7 @@ pub enum CotError {
     Xml(String),
 }
 
-/// A CoT event and the time it was created. Serialises to the JSON object
+/// A CoT event and its selected event time. Serialises to the JSON object
 /// that is published: `{"cot_datetime": ..., "cot_xml_string": ...}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CotEvent {
@@ -43,12 +49,15 @@ pub struct CotEvent {
 }
 
 impl Mapping {
-    /// Build the event for one decoded message, created at `now`.
+    /// Build the event for one decoded message at the supplied event time.
     pub fn event(
         &self,
         message: &Map<String, Value>,
         now: DateTime<Utc>,
     ) -> Result<CotEvent, CotError> {
+        if !(1..=9999).contains(&now.year()) {
+            return Err(CotError::InvalidEventTime);
+        }
         let uid = self
             .uid
             .iter()
@@ -66,7 +75,16 @@ impl Mapping {
                 values.get(&value).unwrap_or(default).clone()
             }
         };
-        let (time, start, stale) = event_times(now, self.stale_minutes);
+        let duration = match self.message_rate_hz {
+            Some(rate) => Duration::milliseconds(i64::from(1000_u32.div_ceil(rate.get()))),
+            None => Duration::minutes(i64::from(self.stale_minutes)),
+        };
+        let stale = now
+            .checked_add_signed(duration)
+            .filter(|stale| (1..=9999).contains(&stale.year()))
+            .ok_or(CotError::InvalidStaleTime)?;
+        let time = now.to_rfc3339();
+        let stale = stale.to_rfc3339();
         let (latitude, longitude, altitude) = match &self.position {
             Position::Geodetic {
                 latitude,
@@ -83,42 +101,105 @@ impl Mapping {
                 number(message, z)?,
             ),
         };
-        let cot_xml_string = event_xml(
+        let details = [
+            ("contact", "callsign", self.detail.callsign.as_ref()),
+            ("__group", "name", self.detail.group.as_ref()),
+            ("takv", "platform", self.detail.sender_software.as_ref()),
+            ("dest", "callsign", self.detail.recipient.as_ref()),
+        ]
+        .map(|(tag, attr, spec)| (tag, attr, resolve_detail(spec, message)));
+        let cot_xml_string = event_xml_with_details(
             self.form,
             &uid,
             &event_type,
             &time,
-            &start,
+            &time,
             &stale,
             latitude,
             longitude,
             altitude,
+            &details,
         )?;
         Ok(CotEvent {
             cot_datetime: time,
             cot_xml_string,
         })
     }
+
+    /// Build an event from the full record, retaining capture time if configured.
+    pub fn record_event_at(
+        &self,
+        record_json: &str,
+        now: DateTime<Utc>,
+    ) -> Result<CotEvent, CotError> {
+        let record: Value = serde_json::from_str(record_json)?;
+        let message = record
+            .get("message")
+            .and_then(Value::as_object)
+            .ok_or(CotError::NoMessage)?;
+        let time = match self.time_source {
+            TimeSource::Conversion => now,
+            TimeSource::Capture => capture_time(&record).ok_or(CotError::InvalidCaptureTime)?,
+        };
+        self.event(message, time)
+    }
+}
+
+fn capture_time(record: &Value) -> Option<DateTime<Utc>> {
+    let timestamp = record.get("timestamp")?;
+    let seconds = timestamp.get("secs_since_epoch")?.as_i64()?;
+    let nanos = timestamp.get("nanos_since_epoch")?.as_u64()?;
+    if nanos >= 1_000_000_000 {
+        return None;
+    }
+    DateTime::from_timestamp(seconds, nanos as u32)
+}
+
+fn resolve_detail(spec: Option<&DetailValue>, message: &Map<String, Value>) -> Option<String> {
+    match spec? {
+        DetailValue::Constant { value } => valid_detail(value).then(|| value.clone()),
+        DetailValue::Field {
+            field,
+            values,
+            default,
+        } => text(message, field)
+            .ok()
+            .filter(|value| valid_detail(value))
+            .and_then(|value| match values {
+                Some(lookup) => lookup
+                    .get(&value)
+                    .filter(|value| valid_detail(value))
+                    .cloned(),
+                None => Some(value),
+            })
+            .or_else(|| {
+                default
+                    .as_ref()
+                    .filter(|value| valid_detail(value))
+                    .cloned()
+            }),
+    }
+}
+
+fn valid_detail(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|ch| {
+        matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
+    })
 }
 
 /// Turn one published record (the JSON of a packet with its decoded `message`)
-/// into the JSON of a [`CotEvent`] created now.
+/// into the JSON of a [`CotEvent`], using the clock if conversion time is selected.
 pub fn record_to_cot(mapping: &Mapping, record_json: &str) -> Result<String, CotError> {
     record_to_cot_at(mapping, record_json, Utc::now())
 }
 
-/// [`record_to_cot`] with the creation time given.
+/// [`record_to_cot`] with the conversion clock supplied by the caller.
 pub fn record_to_cot_at(
     mapping: &Mapping,
     record_json: &str,
     now: DateTime<Utc>,
 ) -> Result<String, CotError> {
-    let record: Value = serde_json::from_str(record_json)?;
-    let message = record
-        .get("message")
-        .and_then(Value::as_object)
-        .ok_or(CotError::NoMessage)?;
-    let event = mapping.event(message, now)?;
+    let event = mapping.record_event_at(record_json, now)?;
     Ok(serde_json::to_string(&event)?)
 }
 
@@ -183,6 +264,33 @@ pub fn event_xml(
     longitude: f64,
     altitude: f64,
 ) -> Result<String, CotError> {
+    event_xml_with_details(
+        form,
+        uid,
+        event_type,
+        time,
+        start,
+        stale,
+        latitude,
+        longitude,
+        altitude,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn event_xml_with_details(
+    form: Form,
+    uid: &str,
+    event_type: &str,
+    time: &str,
+    start: &str,
+    stale: &str,
+    latitude: f64,
+    longitude: f64,
+    altitude: f64,
+    details: &[(&str, &str, Option<String>)],
+) -> Result<String, CotError> {
     let (latitude, longitude, altitude) = (
         latitude.to_string(),
         longitude.to_string(),
@@ -199,6 +307,8 @@ pub fn event_xml(
     event.push_attribute(("how", "m-g"));
     match form {
         Form::Event => {
+            // Required by the published CoT base-event schema.
+            event.push_attribute(("access", "Undefined"));
             let mut point = BytesStart::new("point");
             point.push_attribute(("lat", latitude.as_str()));
             point.push_attribute(("lon", longitude.as_str()));
@@ -207,9 +317,7 @@ pub fn event_xml(
             point.push_attribute(("le", UNKNOWN_ERROR));
             writer.write_event(Event::Start(event)).map_err(xml_error)?;
             writer.write_event(Event::Empty(point)).map_err(xml_error)?;
-            writer
-                .write_event(Event::Empty(BytesStart::new("detail")))
-                .map_err(xml_error)?;
+            write_detail(&mut writer, details)?;
             writer
                 .write_event(Event::End(BytesEnd::new("event")))
                 .map_err(xml_error)?;
@@ -224,6 +332,50 @@ pub fn event_xml(
         }
     }
     String::from_utf8(writer.into_inner().into_inner()).map_err(xml_error)
+}
+
+fn write_detail(
+    writer: &mut Writer<Cursor<Vec<u8>>>,
+    details: &[(&str, &str, Option<String>)],
+) -> Result<(), CotError> {
+    let entries = details
+        .iter()
+        .filter_map(|(tag, attr, value)| value.as_deref().map(|value| (*tag, *attr, value)));
+    if entries.clone().next().is_none() {
+        return writer
+            .write_event(Event::Empty(BytesStart::new("detail")))
+            .map_err(xml_error);
+    }
+    writer
+        .write_event(Event::Start(BytesStart::new("detail")))
+        .map_err(xml_error)?;
+    for (tag, attr, value) in entries {
+        let mut element = BytesStart::new(tag);
+        element.push_attribute((attr, value));
+        if tag == "__group" {
+            element.push_attribute(("role", "Team Member"));
+        } else if tag == "takv" {
+            element.push_attribute(("device", ""));
+            element.push_attribute(("os", ""));
+            element.push_attribute(("version", ""));
+        }
+        if tag == "dest" {
+            writer
+                .write_event(Event::Start(BytesStart::new("marti")))
+                .map_err(xml_error)?;
+        }
+        writer
+            .write_event(Event::Empty(element))
+            .map_err(xml_error)?;
+        if tag == "dest" {
+            writer
+                .write_event(Event::End(BytesEnd::new("marti")))
+                .map_err(xml_error)?;
+        }
+    }
+    writer
+        .write_event(Event::End(BytesEnd::new("detail")))
+        .map_err(xml_error)
 }
 
 /// The value of `field` as text: a label or number as the decoder wrote it.
@@ -425,7 +577,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             xml,
-            r#"<event version="2.0" uid="uid" type="type" time="now" start="start" stale="stale" how="m-g"><point lat="48.8584" lon="2.2945" hae="300" ce="9999999" le="9999999"/><detail/></event>"#
+            r#"<event version="2.0" uid="uid" type="type" time="now" start="start" stale="stale" how="m-g" access="Undefined"><point lat="48.8584" lon="2.2945" hae="300" ce="9999999" le="9999999"/><detail/></event>"#
         );
     }
 
@@ -479,7 +631,7 @@ mod tests {
         let xml = &event.cot_xml_string;
         assert!(
             xml.starts_with(
-                r#"<event version="2.0" uid="1_1" type="a-f-A" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T13:00:00+00:00" how="m-g"><point lat=""#
+                r#"<event version="2.0" uid="1_1" type="a-f-A" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T13:00:00+00:00" how="m-g" access="Undefined"><point lat=""#
             ),
             "{xml}"
         );
@@ -522,7 +674,7 @@ mod tests {
         let xml = event["cot_xml_string"].as_str().unwrap();
         assert!(
             xml.starts_with(
-                r#"<event version="2.0" uid="12_3" type="a-n-A" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T13:00:00+00:00" how="m-g"><point lat=""#
+                r#"<event version="2.0" uid="12_3" type="a-n-A" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T13:00:00+00:00" how="m-g" access="Undefined"><point lat=""#
             ),
             "{xml}"
         );
@@ -549,7 +701,7 @@ mod tests {
         }));
         assert_eq!(
             mapping.event(&message, noon()).unwrap().cot_xml_string,
-            r#"<event version="2.0" uid="KX7" type="a-f-G" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T12:10:00+00:00" how="m-g"><point lat="64.8378" lon="-147.7164" hae="136.5" ce="9999999" le="9999999"/><detail/></event>"#
+            r#"<event version="2.0" uid="KX7" type="a-f-G" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T12:10:00+00:00" how="m-g" access="Undefined"><point lat="64.8378" lon="-147.7164" hae="136.5" ce="9999999" le="9999999"/><detail/></event>"#
         );
     }
 
@@ -569,6 +721,152 @@ mod tests {
             mapping.event(&message, noon()).unwrap().cot_xml_string,
             r#"<event version="2.0" uid="KX7" type="a-f-G" time="2026-03-04T12:00:00+00:00" start="2026-03-04T12:00:00+00:00" stale="2026-03-04T12:10:00+00:00" how="m-g" point="h-e" lat="64.8378" lon="-147.7164" hae="136.5" detail="a-f-G-U-C">"#
         );
+    }
+
+    #[test]
+    fn capture_time_and_details_are_taken_from_the_record() {
+        let mapping = mapping(
+            "uid: [station_id]\n\
+             type: { value: a-f-G }\n\
+             position: { geodetic: [latitude, longitude, altitude] }\n\
+             time_source: capture\n\
+             message_rate_hz: 4\n\
+             detail:\n  callsign: { field: station_id }\n  group: { field: affiliation, values: { friendly: Cyan }, default: White }\n  sender_software: { value: first-bite }\n  recipient: { field: destination }\n",
+        );
+        let mut record = json!({
+            "timestamp": {"secs_since_epoch": 0, "nanos_since_epoch": 125_000_000},
+            "message": {"station_id": "WX&\"<", "latitude": 45, "longitude": -90, "altitude": 12,
+                        "affiliation": "friendly", "destination": "station-2"},
+        });
+        let event = mapping
+            .record_event_at(&record.to_string(), noon())
+            .unwrap();
+        let xml = &event.cot_xml_string;
+        assert_eq!(event.cot_datetime, "1970-01-01T00:00:00.125+00:00");
+        assert!(
+            xml.contains(r#"start="1970-01-01T00:00:00.125+00:00""#),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(r#"stale="1970-01-01T00:00:00.375+00:00""#),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(r#"<contact callsign="WX&amp;&quot;&lt;"/>"#),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(r#"<__group name="Cyan" role="Team Member"/>"#),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"<takv platform="first-bite""#), "{xml}");
+        assert!(
+            xml.contains(r#"<marti><dest callsign="station-2"/></marti>"#),
+            "{xml}"
+        );
+        let published: Value =
+            serde_json::from_str(&record_to_cot_at(&mapping, &record.to_string(), noon()).unwrap())
+                .unwrap();
+        assert_eq!(published["cot_xml_string"].as_str(), Some(xml.as_str()));
+
+        record["message"]["affiliation"] = json!("unknown");
+        record["message"]["destination"] = Value::Null;
+        let xml = mapping
+            .record_event_at(&record.to_string(), noon())
+            .unwrap()
+            .cot_xml_string;
+        assert!(xml.contains(r#"<__group name="White""#), "{xml}");
+        assert!(!xml.contains("<marti>"), "{xml}");
+        record["timestamp"]["nanos_since_epoch"] = json!(1_000_000_000_u64);
+        assert!(matches!(
+            mapping.record_event_at(&record.to_string(), noon()),
+            Err(CotError::InvalidCaptureTime)
+        ));
+        record.as_object_mut().unwrap().remove("timestamp");
+        assert!(matches!(
+            mapping.record_event_at(&record.to_string(), noon()),
+            Err(CotError::InvalidCaptureTime)
+        ));
+    }
+
+    #[test]
+    fn invalid_optional_details_without_defaults_are_omitted() {
+        for detail in ["callsign", "group", "sender_software", "recipient"] {
+            let mapping = mapping(&format!(
+                "uid: [id]\ntype: {{ value: a-f-G }}\nposition: {{ geodetic: [lat, lon, alt] }}\n\
+                 detail:\n  {detail}: {{ field: label }}\n"
+            ));
+            let message =
+                object(json!({"id": "WX", "lat": 45, "lon": -90, "alt": 12, "label": "A\u{1}B"}));
+            let xml = mapping.event(&message, noon()).unwrap().cot_xml_string;
+            assert!(xml.ends_with("<detail/></event>"), "{xml}");
+        }
+    }
+
+    #[test]
+    fn invalid_optional_details_use_only_valid_defaults() {
+        let mapping = mapping(
+            "uid: [id]\ntype: { value: a-f-G }\nposition: { geodetic: [lat, lon, alt] }\n\
+             detail:\n  callsign: { field: label, default: WX }\n\
+             \x20 group: { field: affiliation, values: { friendly: \"A\\u0001B\" }, default: Cyan }\n\
+             \x20 sender_software: { value: \"A\\u0001B\" }\n\
+             \x20 recipient: { field: destination, default: \"A\\u0001B\" }\n",
+        );
+        let message = object(json!({"id": "WX", "lat": 45, "lon": -90, "alt": 12,
+                                    "label": ["not a scalar"], "affiliation": "friendly"}));
+        let xml = mapping.event(&message, noon()).unwrap().cot_xml_string;
+        assert!(
+            xml.ends_with(
+                r#"<detail><contact callsign="WX"/><__group name="Cyan" role="Team Member"/></detail></event>"#
+            ),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn capture_and_expiry_must_fit_the_cot_year_range() {
+        let mapping = mapping(
+            "uid: [id]\ntype: { value: a-f-G }\nposition: { geodetic: [lat, lon, alt] }\ntime_source: capture\n",
+        );
+        let build = |seconds: i64| {
+            let record = json!({
+                "timestamp": {"secs_since_epoch": seconds, "nanos_since_epoch": 0},
+                "message": {"id": "WX", "lat": 45, "lon": -90, "alt": 12},
+            });
+            mapping.record_event_at(&record.to_string(), noon())
+        };
+        let event = build(253_402_297_199).unwrap();
+        assert!(event
+            .cot_xml_string
+            .contains(r#"stale="9999-12-31T23:59:59+00:00""#));
+        assert!(matches!(
+            build(253_402_297_200),
+            Err(CotError::InvalidStaleTime)
+        ));
+        assert!(matches!(
+            build(253_402_300_800),
+            Err(CotError::InvalidEventTime)
+        ));
+        assert!(matches!(
+            build(-62_135_596_801),
+            Err(CotError::InvalidEventTime)
+        ));
+    }
+
+    #[test]
+    fn explicit_stale_duration_takes_precedence_over_message_rate() {
+        let mapping = mapping(
+            "uid: [station_id]\n\
+             type: { value: a-f-G }\n\
+             position: { geodetic: [latitude, longitude, altitude] }\n\
+             stale_minutes: 2\nmessage_rate_hz: 4\n",
+        );
+        let record =
+            r#"{"message":{"station_id":"WX","latitude":45,"longitude":-90,"altitude":12}}"#;
+        let event = mapping.record_event_at(record, noon()).unwrap();
+        assert!(event
+            .cot_xml_string
+            .contains(r#"stale="2026-03-04T12:02:00+00:00""#));
     }
 
     #[test]

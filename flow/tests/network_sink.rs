@@ -179,6 +179,39 @@ async fn udp_sends_one_cot_event_per_datagram_to_every_destination() {
 }
 
 #[tokio::test]
+async fn udp_keeps_the_cot_recipient_when_other_details_are_too_large() {
+    let (listener, port) = udp_listener();
+    let sink = sink(&format!(
+        "    subscriber_type: udp\n    destinations:\n      - address: \"127.0.0.1:{port}\"\n{COT}      detail:\n        callsign: {{ field: label }}\n        recipient: {{ field: destination }}\n"
+    ));
+    let mut record: serde_json::Value = serde_json::from_str(POSITION).unwrap();
+    record["message"]["label"] = "KX7 & friends".into();
+    record["message"]["destination"] = "Alpha".into();
+    sink.send("WX/Position", &record.to_string()).await.unwrap();
+    let (datagram, _) = receive(&listener);
+    assert!(std::str::from_utf8(&datagram)
+        .unwrap()
+        .contains(r#"<contact callsign="KX7 &amp; friends"/>"#));
+
+    // XML escaping expands this value beyond the datagram budget.
+    record["message"]["label"] = "&".repeat(14_000).into();
+    sink.send("WX/Position", &record.to_string()).await.unwrap();
+    let (datagram, _) = receive(&listener);
+    assert_position_event(&datagram);
+    assert!(
+        datagram.ends_with(br#"<detail><marti><dest callsign="Alpha"/></marti></detail></event>"#)
+    );
+    assert_eq!((sink.stats()[0].sent, sink.stats()[0].failed), (2, 0));
+
+    record["message"]["destination"] = "X".repeat(66_000).into();
+    let error = sink
+        .send("WX/Position", &record.to_string())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("does not fit one UDP datagram"));
+}
+
+#[tokio::test]
 async fn udp_without_a_mapping_sends_the_record_in_the_subscribers_encoding() {
     let (listener, port) = udp_listener();
     let json = sink(&format!(

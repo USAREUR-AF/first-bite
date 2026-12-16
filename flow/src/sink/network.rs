@@ -133,15 +133,21 @@ impl Payload {
                 Ok(bytes)
             }
             Payload::Cot(mapping) => {
-                let record: serde_json::Value = serde_json::from_str(record)?;
-                let message = record
-                    .get("message")
-                    .and_then(serde_json::Value::as_object)
-                    .ok_or(cotify::CotError::NoMessage)?;
-                Ok(mapping
-                    .event(message, Utc::now())?
-                    .cot_xml_string
-                    .into_bytes())
+                let now = Utc::now();
+                let event = mapping.record_event_at(record, now)?;
+                if !stream && event.cot_xml_string.len() > MAX_DATAGRAM {
+                    let mut without_details = mapping.as_ref().clone();
+                    let recipient = without_details.detail.recipient.take();
+                    *without_details.detail = cotify::mapping::DetailMapping {
+                        recipient,
+                        ..Default::default()
+                    };
+                    return Ok(without_details
+                        .record_event_at(record, now)?
+                        .cot_xml_string
+                        .into_bytes());
+                }
+                Ok(event.cot_xml_string.into_bytes())
             }
             #[cfg(feature = "goat-transformers")]
             Payload::Xf(xf) => Ok(xf.convert_at(record, Utc::now())?.text.into_bytes()),

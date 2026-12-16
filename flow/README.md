@@ -152,6 +152,7 @@ generated payloads), through the two example files, with the same clock
 | Part of the event | `xf` against `cot` |
 |---|---|
 | `version`, `uid`, `type`, `how`; `point` with `ce`, `le` | equal on 502 of 502 |
+| `access` | `cot` writes `Undefined`; the `xf` weather-station mapping supplies no access value |
 | `lat`, `lon`, `hae` | equal on 473, 449 and 500 of 502. On the others the two numbers are neighbouring doubles (`46.06388434160976` and `46.063884341609764`): `cot` reads the number from the record's JSON text, which `serde_json` reads to within one unit in the last place, and `xf` reads the payload |
 | `time`, `start`, `stale` | the same instant in different text on 502 of 502: `cot` writes `2026-03-04T12:00:00+00:00`, `xf` writes `2026-03-04T12:00:00.000Z` |
 | `<detail/>` | `cot` writes the empty element; `xf` writes none |

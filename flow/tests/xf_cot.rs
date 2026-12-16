@@ -186,8 +186,13 @@ fn xf_writes_the_event_cot_writes_but_for_the_recorded_differences() {
             instant(by_cot["cot_datetime"].as_str().unwrap()),
             instant(by_xf["cot_datetime"].as_str().unwrap())
         );
-        let cot_parts = parts(by_cot["cot_xml_string"].as_str().unwrap());
+        let mut cot_parts = parts(by_cot["cot_xml_string"].as_str().unwrap());
         let xf_parts = parts(by_xf["cot_xml_string"].as_str().unwrap());
+        assert_eq!(
+            cot_parts.remove("event/@access").as_deref(),
+            Some("Undefined")
+        );
+        assert!(!xf_parts.contains_key("event/@access"));
         let names: BTreeSet<&String> = cot_parts.keys().chain(xf_parts.keys()).collect();
         for name in names {
             let (left, right) = (cot_parts.get(name), xf_parts.get(name));

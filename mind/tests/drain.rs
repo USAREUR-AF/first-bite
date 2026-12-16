@@ -90,6 +90,14 @@ fn slow_endpoint(delay: Duration) -> (u16, Arc<Mutex<Vec<String>>>) {
 /// Configuration files for one publisher on a port of its own and the given
 /// subscriber; returns the environment `mind` is started with.
 fn configuration(name: &str, subscriber: &str) -> Vec<(&'static str, String)> {
+    configuration_with_topics(name, subscriber, "*")
+}
+
+fn configuration_with_topics(
+    name: &str,
+    subscriber: &str,
+    topic: &str,
+) -> Vec<(&'static str, String)> {
     let directory = scratch(name);
     let record_port = free_port();
     let publishers = directory.join("publishers.yml");
@@ -104,7 +112,7 @@ fn configuration(name: &str, subscriber: &str) -> Vec<(&'static str, String)> {
     std::fs::write(
         &subscribers,
         format!(
-            "subscribers:\n  - name: Sink\n    zmq_url: \"127.0.0.1\"\n    zmq_port: {record_port}\n    topics: [\"*\"]\n{subscriber}"
+            "subscribers:\n  - name: Sink\n    zmq_url: \"127.0.0.1\"\n    zmq_port: {record_port}\n    topics: [\"{topic}\"]\n{subscriber}"
         ),
     )
     .unwrap();
@@ -146,6 +154,48 @@ fn replay(environment: &[(&'static str, String)], extra: &[&str]) -> Output {
 
 fn log(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn pcap_replay_uses_the_capture_time_in_cot_sent_over_udp() {
+    let listener = UdpSocket::bind("127.0.0.1:0").unwrap();
+    listener
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = configuration_with_topics(
+        "capture-cot",
+        &format!(
+            r#"    subscriber_type: udp
+    destinations:
+      - address: "127.0.0.1:{port}"
+    cot:
+      uid: [station_id]
+      type: {{ value: a-f-G }}
+      position: {{ geodetic: [latitude, longitude, altitude] }}
+      time_source: capture
+      stale_minutes: 10
+      detail:
+        callsign: {{ field: station_id }}
+"#,
+        ),
+        "WX/Position",
+    );
+    let output = replay(&config, &[]);
+    assert!(output.status.success(), "{}", log(&output));
+    let mut buffer = [0; 4096];
+    let received = listener.recv(&mut buffer).unwrap();
+    let xml = std::str::from_utf8(&buffer[..received]).unwrap();
+    assert!(xml.contains(r#"time="2025-06-15T15:06:43+00:00""#), "{xml}");
+    assert!(
+        xml.contains(r#"start="2025-06-15T15:06:43+00:00""#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"stale="2025-06-15T15:16:43+00:00""#),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<contact callsign="KX7"/>"#), "{xml}");
 }
 
 /// The endpoint takes three seconds to answer its first connection. Every

@@ -17,6 +17,7 @@
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 /// Minutes an event stays valid when the mapping does not say.
 pub const DEFAULT_STALE_MINUTES: u32 = 60;
@@ -38,6 +39,10 @@ pub enum MappingError {
     PositionMissing,
     #[error("position: give either `geodetic` or `ecef`, not both")]
     PositionAmbiguous,
+    #[error("message_rate_hz must be positive")]
+    ZeroMessageRate,
+    #[error("detail mappings require form: event")]
+    DetailInFlatForm,
 }
 
 /// The XML an event is written as.
@@ -67,8 +72,42 @@ pub struct Mapping {
     pub position: Position,
     /// Minutes after its creation at which the event goes stale.
     pub stale_minutes: u32,
+    /// An alternative to an explicit stale duration, in messages per second.
+    pub message_rate_hz: Option<NonZeroU32>,
+    pub time_source: TimeSource,
+    pub detail: Box<DetailMapping>,
     /// The XML the event is written as.
     pub form: Form,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeSource {
+    #[default]
+    Conversion,
+    Capture,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum DetailValue {
+    Constant {
+        value: String,
+    },
+    Field {
+        field: String,
+        values: Option<BTreeMap<String, String>>,
+        default: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetailMapping {
+    pub callsign: Option<DetailValue>,
+    pub group: Option<DetailValue>,
+    pub sender_software: Option<DetailValue>,
+    pub recipient: Option<DetailValue>,
 }
 
 /// Where the CoT type string comes from.
@@ -106,14 +145,14 @@ struct RawMapping {
     #[serde(rename = "type")]
     event_type: RawEventType,
     position: RawPosition,
-    #[serde(default = "default_stale_minutes")]
-    stale_minutes: u32,
+    stale_minutes: Option<u32>,
+    message_rate_hz: Option<u32>,
+    #[serde(default)]
+    time_source: TimeSource,
+    #[serde(default)]
+    detail: DetailMapping,
     #[serde(default)]
     form: Form,
-}
-
-fn default_stale_minutes() -> u32 {
-    DEFAULT_STALE_MINUTES
 }
 
 #[derive(Deserialize)]
@@ -139,11 +178,23 @@ impl TryFrom<RawMapping> for Mapping {
         if raw.uid.is_empty() {
             return Err(MappingError::EmptyUid);
         }
+        if raw.message_rate_hz == Some(0) {
+            return Err(MappingError::ZeroMessageRate);
+        }
+        if raw.form == Form::Flat && raw.detail != DetailMapping::default() {
+            return Err(MappingError::DetailInFlatForm);
+        }
         Ok(Mapping {
             uid: raw.uid,
             event_type: raw.event_type.try_into()?,
             position: raw.position.try_into()?,
-            stale_minutes: raw.stale_minutes,
+            stale_minutes: raw.stale_minutes.unwrap_or(DEFAULT_STALE_MINUTES),
+            message_rate_hz: raw
+                .message_rate_hz
+                .filter(|_| raw.stale_minutes.is_none())
+                .and_then(NonZeroU32::new),
+            time_source: raw.time_source,
+            detail: Box::new(raw.detail),
             form: raw.form,
         })
     }
@@ -229,6 +280,23 @@ mod tests {
         assert_eq!(with_form("event").unwrap().form, Form::Event);
         assert_eq!(with_form("flat").unwrap().form, Form::Flat);
         assert!(with_form("nested").is_err());
+    }
+
+    #[test]
+    fn invalid_rate_and_flat_details_are_rejected() {
+        let with_options = |options: &str| {
+            parse(&format!(
+                "uid: [id]\ntype: {{ value: a-f-G }}\nposition: {{ geodetic: [a, b, c] }}\n{options}"
+            ))
+        };
+        assert!(with_options("message_rate_hz: 0\n")
+            .unwrap_err()
+            .contains(&MappingError::ZeroMessageRate.to_string()));
+        assert!(
+            with_options("form: flat\ndetail:\n  callsign: { value: WX }\n")
+                .unwrap_err()
+                .contains(&MappingError::DetailInFlatForm.to_string())
+        );
     }
 
     #[test]

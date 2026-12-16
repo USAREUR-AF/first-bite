@@ -20,12 +20,20 @@ One event per record, built by the mapping under `cot:`
 `Position` message of `dictionaries/weather-station`:
 
 ```xml
-<event version="2.0" uid="KX7" type="a-f-G" time="2026-11-15T15:56:11.709165450+00:00" start="2026-11-15T15:56:11.709165450+00:00" stale="2026-11-15T16:06:11.709165450+00:00" how="m-g"><point lat="64.8378" lon="-147.7164" hae="136.5" ce="9999999" le="9999999"/><detail/></event>
+<event version="2.0" uid="KX7" type="a-f-G" time="2026-11-15T15:56:11.709165450+00:00" start="2026-11-15T15:56:11.709165450+00:00" stale="2026-11-15T16:06:11.709165450+00:00" how="m-g" access="Undefined"><point lat="64.8378" lon="-147.7164" hae="136.5" ce="9999999" le="9999999"/><detail/></event>
 ```
 
-On `udp` each event is one datagram. On `tcp` the events follow one another on
+On `udp` each event is one datagram. If a `cot:` event exceeds 65,507 bytes,
+the sink retries encoding with the addressed recipient as the only detail.
+If the event still exceeds the limit, the sink rejects it. On `tcp` the events follow one another on
 the connection with nothing between them, which is the form a TAK server's
 streaming input reads.
+
+Set `time_source: capture` under `cot:` to preserve the observation time in
+replay. The record's timestamp sets `time` and `start`, including for
+`mind --pcap-file`. An explicit `stale_minutes` takes precedence over
+`message_rate_hz`. Optional `detail` mappings can add a callsign, group,
+sender software, and recipient.
 
 ## Who receives it
 
