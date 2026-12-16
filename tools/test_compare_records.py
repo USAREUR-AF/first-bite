@@ -1,15 +1,20 @@
 """Command-line regression tests for comparing decoded records."""
 
 import json
+import os
 from pathlib import Path
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/weather-station.records.jsonl"
+CAPTURE = ROOT / "examples/weather-station.pcap"
 
 
 class CompareRecordsTest(unittest.TestCase):
@@ -50,6 +55,66 @@ class CompareRecordsTest(unittest.TestCase):
         duplicate = self.run_comparison(SAMPLE, "--key", "message_type")
         self.assertEqual(duplicate.returncode, 2, duplicate.stderr)
         self.assertIn("duplicate key", duplicate.stderr)
+
+
+@unittest.skipUnless(os.environ.get("FIRST_BITE_TEST_MIND"), "set FIRST_BITE_TEST_MIND to a built mind")
+class CompareCaptureTest(unittest.TestCase):
+    def setUp(self):
+        self.command = [
+            sys.executable, str(ROOT / "tools/compare-records.py"),
+            "--mind", os.environ["FIRST_BITE_TEST_MIND"],
+            "--dictionary", str(ROOT / "dictionaries/weather-station"),
+        ]
+
+    def test_capture_against_capture(self):
+        result = subprocess.run(
+            [*self.command, "--key", "timestamp.secs_since_epoch", f"pcap:{CAPTURE}", f"pcap:{CAPTURE}"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_live_and_mixed_sources(self):
+        capture = CAPTURE.read_bytes()
+        header_size = 24
+        frame_start = header_size + 16
+        frame_size = struct.unpack_from("<I", capture, header_size + 8)[0]
+        frame = capture[frame_start:frame_start + frame_size]
+        self.assertGreater(len(frame), 0)
+        with tempfile.TemporaryDirectory() as work:
+            pcap = Path(work) / "single.pcap"
+            pcap.write_bytes(capture[:frame_start + frame_size])
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                for live_count in (2, 1):
+                    with self.subTest(live_count=live_count), tempfile.TemporaryDirectory(dir=work) as spool:
+                        reservations = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(live_count)]
+                        addresses = []
+                        for reserved in reservations:
+                            with reserved:
+                                reserved.bind(("127.0.0.1", 0))
+                                addresses.append(reserved.getsockname())
+                        sources = [f"mock:{host}:{port}" for host, port in addresses]
+                        if live_count == 1:
+                            sources.append(f"pcap:{pcap}")
+                        env = dict(os.environ, TMPDIR=spool, TEMP=spool, TMP=spool)
+                        command = [
+                            *self.command, "--key", "message_type", "--capture-seconds", "3", *sources,
+                        ]
+                        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE, text=True) as process:
+                            try:
+                                deadline = time.monotonic() + 8
+                                while len(list(Path(spool).glob("*/*.jsonl"))) < 2:
+                                    if process.poll() is not None or time.monotonic() > deadline:
+                                        self.fail("mind sources did not become ready")
+                                    time.sleep(0.02)
+                                for address in addresses:
+                                    sender.sendto(frame, address)
+                                stdout, stderr = process.communicate(timeout=10)
+                                self.assertEqual(process.returncode, 0, stderr)
+                                self.assertEqual(json.loads(stdout)["dictionary"], ["weather-station", "1.0.0"])
+                            finally:
+                                if process.poll() is None:
+                                    process.kill()
 
 
 if __name__ == "__main__":

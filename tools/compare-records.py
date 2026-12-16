@@ -3,7 +3,54 @@
 
 import argparse
 import json
+from pathlib import Path
+import subprocess
 import sys
+import tempfile
+
+
+def collect_sources(args, directory):
+    """Run both capture sources concurrently before comparing finite recordings."""
+    paths = []
+    children = []
+    try:
+        for side, source in (("baseline", args.baseline), ("candidate", args.candidate)):
+            kind, _, value = source.partition(":")
+            if kind not in ("pcap", "iface", "mock"):
+                paths.append(source)
+                continue
+            if not value or not args.dictionary:
+                raise ValueError(f"{side}: {kind}: requires a source and --dictionary")
+            path = Path(directory) / f"{side}.jsonl"
+            command = [args.mind, "--dictionary", args.dictionary, "--records-file", str(path)]
+            if kind == "pcap":
+                command.extend(("--pcap-file", value))
+            else:
+                if args.capture_seconds is None:
+                    raise ValueError(f"{side}: live sources require --capture-seconds")
+                command.extend(("--capture-seconds", str(args.capture_seconds)))
+                if kind == "mock":
+                    command.extend(("--mock", "--mock-address", value))
+                else:
+                    command.extend(("--", value))
+            log = path.with_suffix(".log")
+            with log.open("wb") as output:
+                child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+            children.append((side, child, log))
+            paths.append(path)
+        for side, child, log in children:
+            status = child.wait()
+            if status:
+                with log.open("rb") as output:
+                    output.seek(max(0, log.stat().st_size - 4096))
+                    diagnostic = output.read().decode("utf-8", errors="replace").strip()
+                raise ValueError(f"{side}: mind exited with status {status}\n{diagnostic}")
+        return paths
+    finally:
+        for _, child, _ in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
 
 def read_records(path, fields):
@@ -99,16 +146,23 @@ def compare(left, right, late_ms):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", help="baseline JSON Lines file")
-    parser.add_argument("candidate", help="candidate JSON Lines file")
+    parser.add_argument("baseline", help="baseline JSON Lines file, pcap:FILE, iface:NAME, or mock:ADDR")
+    parser.add_argument("candidate", help="candidate JSON Lines file, pcap:FILE, iface:NAME, or mock:ADDR")
     parser.add_argument("--key", action="append", required=True, help="dotted record field, repeatable")
     parser.add_argument("--late-ms", type=int, help="maximum delay in milliseconds on synchronized clocks")
+    parser.add_argument("--dictionary", help="dictionary directory used by both capture sources")
+    parser.add_argument("--mind", default="mind", help="path to the mind executable")
+    parser.add_argument("--capture-seconds", type=int, help="observation window for each live source")
     args = parser.parse_args()
     if args.late_ms is not None and args.late_ms < 0:
         parser.error("--late-ms must be nonnegative")
+    if args.capture_seconds is not None and args.capture_seconds < 1:
+        parser.error("--capture-seconds must be positive")
     try:
-        left, left_dictionaries = read_records(args.baseline, args.key)
-        right, right_dictionaries = read_records(args.candidate, args.key)
+        with tempfile.TemporaryDirectory(prefix="first-bite-compare-") as directory:
+            baseline, candidate = collect_sources(args, directory)
+            left, left_dictionaries = read_records(baseline, args.key)
+            right, right_dictionaries = read_records(candidate, args.key)
         dictionaries = left_dictionaries | right_dictionaries
         if len(dictionaries) > 1:
             raise ValueError("both streams must use the same dictionary and version")

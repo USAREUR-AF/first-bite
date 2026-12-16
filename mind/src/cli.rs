@@ -70,6 +70,14 @@ pub struct Opt {
     #[arg(long)]
     pub output: bool,
 
+    /// Write decoded records as JSON Lines to this file without starting any sinks.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["output", "tap_only", "pcap_dir", "activate_subpubs"])]
+    pub records_file: Option<PathBuf>,
+
+    /// Collect from a live source for this many seconds in records-file mode.
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..), requires = "records_file", conflicts_with = "pcap_file")]
+    pub capture_seconds: Option<u64>,
+
     /// Start the subscriber/publisher pairs from the subpub configuration.
     #[arg(long)]
     pub activate_subpubs: bool,

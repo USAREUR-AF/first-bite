@@ -187,8 +187,25 @@ to standard output and the one-line summary goes to standard error. Exit
 status 0 means no differences, 1 means differences, and 2 means invalid input
 or an execution error. Supply `--late-ms` to flag matched records whose
 candidate capture time exceeds the baseline by more than that threshold.
-Use synchronized clocks for this measurement. Direct capture and live input
-to the comparison command are not built.
+Use synchronized clocks for this measurement.
+
+The comparison command also runs `mind` to decode packet captures and live
+sources. Give it the same dictionary directory for both sides. Use
+`pcap:FILE` for a capture, `iface:NAME` for a live capture interface, or
+`mock:ADDR` for the loopback test input that accepts synthetic Ethernet frames
+over UDP. Any of these can be paired with a JSON Lines file. Both live readers
+start concurrently and each runs for `--capture-seconds` after opening its input.
+Choose a capture window long enough to include the observations on both sides.
+
+```bash
+python3 tools/compare-records.py \
+  pcap:examples/weather-station.pcap pcap:examples/weather-station.pcap \
+  --mind target/debug/mind --dictionary dictionaries/weather-station \
+  --key timestamp.secs_since_epoch
+```
+
+In this mode, `mind` writes local JSON Lines files without starting publishers
+or subscribers. The comparator removes its temporary files when it exits.
 
 Sizes and encode times are in [performance.md](performance.md#record-size-and-encoding).
 The goat sink writes JSON only ([goat/contract.md](goat/contract.md)).
