@@ -23,12 +23,14 @@ use pcap_file::Endianness;
 pub use pcap_file;
 
 mod annotations;
+mod build;
 mod compression;
 mod convert;
 mod edit;
 mod merge;
 mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
+pub use build::{Direction, NewCapture};
 pub use compression::{decompress, CompressedWriter, Compression};
 pub use convert::{ToPcap, ToPcapNg};
 pub use edit::{Packet, PacketEdit, Tracker};

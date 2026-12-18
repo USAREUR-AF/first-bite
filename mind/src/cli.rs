@@ -173,6 +173,81 @@ pub enum CapAction {
     /// format. The whole file is held in memory. A pcapng file out of order
     /// becomes one section, with the first section's header.
     Reorder(CapReorderOpt),
+    /// Write a capture file from a hex dump, such as od -Ax -tx1 -v gives.
+    /// Each line is an offset and bytes, and offset zero starts a packet.
+    /// Text before the offset and after the bytes is ignored, and so are
+    /// lines that start with #. A packet with a wrong offset, and bytes before
+    /// the first offset zero, are reported and left out, and the exit status
+    /// is then 1.
+    Import(CapImportOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapImportOpt {
+    /// The hex dump to read; - is standard input.
+    #[arg(value_name = "INFILE")]
+    pub input: PathBuf,
+
+    /// The file to write.
+    #[arg(value_name = "OUTFILE")]
+    pub output: PathBuf,
+
+    /// The radix of the offsets. With none the lines hold only bytes, and
+    /// all of them are one packet.
+    #[arg(short, long, value_name = "RADIX", value_enum, default_value_t = OffsetRadix::Hex)]
+    pub offsets: OffsetRadix,
+
+    /// Read the time from the text before each packet. ISO is a date and
+    /// time with Z or an offset from UTC; otherwise a format of %Y %m %b %d
+    /// %F %H %M %S %T %R, %f for a fraction, %s for seconds since 1970 and
+    /// %z for an offset from UTC. Times without one are UTC, and a date not
+    /// given is today's. A packet without a time is one microsecond after
+    /// the packet before it; the first one takes the current time.
+    #[arg(short, long, value_name = "FORMAT")]
+    pub time_format: Option<String>,
+
+    /// Read the packet's direction, I or O, from the text before it, ahead
+    /// of the time. pcap does not keep it.
+    #[arg(short = 'D', long)]
+    pub direction: bool,
+
+    /// The dump shows its bytes as ASCII text too: leave that text out even
+    /// where it looks like hex.
+    #[arg(short, long)]
+    pub ascii: bool,
+
+    /// Groups of two to four bytes are in little-endian order.
+    #[arg(long)]
+    pub little_endian: bool,
+
+    /// The link type of the packets: a LINKTYPE number, or a name such as
+    /// ETHERNET or RAW.
+    #[arg(short, long, value_name = "TYPE", default_value = "1", value_parser = crate::cap::time::parse_link_type)]
+    pub link_type: u32,
+
+    /// Cut a longer packet into packets of this many bytes.
+    #[arg(short, long, value_name = "BYTES", default_value_t = 262_144, value_parser = clap::value_parser!(u32).range(1..=16_000_000))]
+    pub max_packet: u32,
+
+    /// Name the interface in a pcapng file.
+    #[arg(short = 'N', long, value_name = "NAME")]
+    pub interface_name: Option<String>,
+
+    /// The output's format.
+    #[arg(long, value_name = "FORMAT", value_enum, default_value_t = CaptureFormat::Pcapng)]
+    pub format: CaptureFormat,
+
+    /// Compress the output.
+    #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
+    pub compress: CompressKind,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffsetRadix {
+    Hex,
+    Oct,
+    Dec,
+    None,
 }
 
 #[derive(Args, Debug)]

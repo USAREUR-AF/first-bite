@@ -178,7 +178,7 @@ pub fn parse_time(text: &str) -> Result<Duration, String> {
     Ok(Duration::new(utc, nanos))
 }
 
-fn days_in_month(year: i64, month: i64) -> i64 {
+pub(super) fn days_in_month(year: i64, month: i64) -> i64 {
     match month {
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
         2 => 28,
@@ -294,7 +294,7 @@ fn parts(t: Duration) -> (i64, u32, u32, u64, u64, u64) {
 
 /// The proleptic Gregorian date of a count of days since 1970-01-01, by
 /// Howard Hinnant's days-to-civil algorithm.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
+pub(super) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -309,7 +309,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 /// Days since 1970-01-01 of a proleptic Gregorian date, the inverse of
 /// [`civil_from_days`] (Howard Hinnant's days-from-civil algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(super) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
