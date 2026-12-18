@@ -233,6 +233,63 @@ impl FrameSource for LiveCapture {
     }
 }
 
+/// When a source stops before its input ends. The default is never.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Limits {
+    pub frames: Option<u64>,
+    /// Counted from the first call for a frame.
+    pub duration: Option<Duration>,
+}
+
+/// A source that ends at its limits.
+pub struct LimitedSource {
+    inner: Box<dyn FrameSource>,
+    limits: Limits,
+    frames: u64,
+    started: Option<Instant>,
+}
+
+impl LimitedSource {
+    pub fn new(inner: Box<dyn FrameSource>, limits: Limits) -> Self {
+        LimitedSource {
+            inner,
+            limits,
+            frames: 0,
+            started: None,
+        }
+    }
+
+    fn reached(&self) -> bool {
+        self.limits.frames.is_some_and(|most| self.frames >= most)
+            || matches!((self.limits.duration, self.started),
+                (Some(most), Some(started)) if started.elapsed() >= most)
+    }
+}
+
+impl FrameSource for LimitedSource {
+    fn next_frame(&mut self) -> Result<Option<Frame<'_>>, SourceError> {
+        self.started.get_or_insert_with(Instant::now);
+        if self.reached() {
+            return Ok(None);
+        }
+        let frame = self.inner.next_frame()?;
+        self.frames += u64::from(frame.is_some());
+        Ok(frame)
+    }
+
+    fn finished(&self) -> bool {
+        self.reached() || self.inner.finished()
+    }
+
+    fn describe(&self) -> String {
+        self.inner.describe()
+    }
+
+    fn stats(&mut self) -> Vec<CaptureStats> {
+        self.inner.stats()
+    }
+}
+
 /// Frames waiting between the capture threads and the pipeline.
 const QUEUE_FRAMES: usize = 65_536;
 /// Bytes of frame data waiting between the capture threads and the pipeline.

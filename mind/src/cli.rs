@@ -111,6 +111,18 @@ pub struct Opt {
     #[arg(long, value_name = "DIR")]
     pub pcap_dir: Option<PathBuf>,
 
+    /// Stop after this many frames, counted after --filter.
+    #[arg(short = 'c', long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    pub stop_packets: Option<u64>,
+
+    /// Stop after capturing for this many seconds.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "pcap_file")]
+    pub stop_seconds: Option<u64>,
+
+    /// Stop after this many finished pcap slices.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), requires = "pcap_dir")]
+    pub stop_slices: Option<u64>,
+
     /// Close a pcap slice once it covers this many seconds.
     #[arg(
         long,
@@ -119,6 +131,15 @@ pub struct Opt {
         requires = "pcap_dir"
     )]
     pub pcap_slice_seconds: u64,
+
+    /// Cut slices where the UTC clock passes a multiple of
+    /// --pcap-slice-seconds: with 3600, on the hour.
+    #[arg(long, requires = "pcap_dir")]
+    pub pcap_slice_aligned: bool,
+
+    /// Also close a pcap slice once it holds this many frames.
+    #[arg(long, value_name = "N", requires = "pcap_dir", value_parser = clap::value_parser!(u64).range(1..))]
+    pub pcap_slice_packets: Option<u64>,
 
     /// Also close a pcap slice before it would pass this many MiB, counted
     /// before compression.

@@ -11,8 +11,8 @@ use mind::slices::{
 };
 use mind::splash::print_splash_screen;
 use mind::{
-    CaptureOptions, Decapsulation, Error, FileCapture, FrameSource, LiveCapture, MultiCapture,
-    OutputFile, Pipeline, UdpFrames,
+    CaptureOptions, Decapsulation, Error, FileCapture, FrameSource, LimitedSource, Limits,
+    LiveCapture, MultiCapture, OutputFile, Pipeline, UdpFrames,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -242,6 +242,11 @@ fn slices(opt: &Opt) -> Result<(Option<SliceWriter>, Option<SlicePublisher>), Er
     let Some(dir) = &opt.pcap_dir else {
         return Ok((None, None));
     };
+    if opt.pcap_slice_aligned && opt.pcap_slice_seconds == 0 {
+        return Err(Error::Slices(
+            "--pcap-slice-aligned needs --pcap-slice-seconds of at least 1".to_string(),
+        ));
+    }
     if opt.pcap_keep == 0 {
         return Err(Error::Slices("--pcap-keep must be at least 1".to_string()));
     }
@@ -265,6 +270,9 @@ fn slices(opt: &Opt) -> Result<(Option<SliceWriter>, Option<SlicePublisher>), Er
             dir: dir.clone(),
             prefix: opt.pcap_prefix.clone(),
             seconds: (opt.pcap_slice_seconds > 0).then_some(opt.pcap_slice_seconds),
+            aligned: opt.pcap_slice_aligned,
+            packets: opt.pcap_slice_packets,
+            stop_after: opt.stop_slices,
             max_bytes: opt.pcap_slice_mb.map(|mb| mb.saturating_mul(1024 * 1024)),
             keep: opt.pcap_keep,
             format: opt.pcap_format,
@@ -323,7 +331,16 @@ fn tap(opt: &Opt) -> Result<bool, Error> {
     Ok(true)
 }
 
+/// The source the options name, ending at the limits they set.
 fn open_source(opt: &Opt) -> Result<Box<dyn FrameSource>, Error> {
+    let limits = Limits {
+        frames: opt.stop_packets,
+        duration: opt.stop_seconds.map(Duration::from_secs),
+    };
+    Ok(Box::new(LimitedSource::new(open_input(opt)?, limits)))
+}
+
+fn open_input(opt: &Opt) -> Result<Box<dyn FrameSource>, Error> {
     let filter = opt.filter.as_deref();
     if let Some(path) = &opt.pcap_file {
         return Ok(Box::new(FileCapture::open(path, filter)?));
