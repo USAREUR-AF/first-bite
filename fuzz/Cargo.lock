@@ -1085,6 +1085,7 @@ dependencies = [
  "log",
  "logger",
  "pcap",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

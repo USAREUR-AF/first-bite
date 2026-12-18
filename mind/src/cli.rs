@@ -221,6 +221,20 @@ pub struct CapImportOpt {
     #[arg(long)]
     pub little_endian: bool,
 
+    /// Read no hex dump, but any text in which each match of this regular
+    /// expression is one packet. The group (?<data>...) is its bytes. The
+    /// groups time, read with --time-format, dir, which starts with one of
+    /// iI< for inbound or oO> for outbound, and seqno, a number kept in a
+    /// pcapng file, are optional. ^ and $ match at each line. The syntax is
+    /// that of the Rust regex crate, without look-around or back-references.
+    #[arg(short, long, value_name = "REGEX", conflicts_with_all = ["offsets", "direction", "ascii", "little_endian"])]
+    pub regex: Option<String>,
+
+    /// How the group data holds the bytes: 2 (binary), 8 (octal), 16 (hex) or
+    /// 64 (base64). White space in it is ignored.
+    #[arg(short = 'b', long, value_name = "BASE", value_enum, default_value_t = DataBase::Hex, requires = "regex")]
+    pub data_base: DataBase,
+
     /// The link type of the packets: a LINKTYPE number, or a name such as
     /// ETHERNET or RAW.
     #[arg(short, long, value_name = "TYPE", default_value = "1", value_parser = crate::cap::time::parse_link_type)]
@@ -290,6 +304,18 @@ pub struct HeaderOpt {
     /// The addresses of the IP headers, which are then IPv6.
     #[arg(short = '6', long, value_name = "SRC,DST", requires = "in-ip", value_parser = crate::cap::headers::parse_pair::<Ipv6Addr>)]
     pub ipv6: Option<(Ipv6Addr, Ipv6Addr)>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataBase {
+    #[value(name = "2")]
+    Binary,
+    #[value(name = "8")]
+    Octal,
+    #[value(name = "16")]
+    Hex,
+    #[value(name = "64")]
+    Base64,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
