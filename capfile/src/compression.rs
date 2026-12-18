@@ -1,7 +1,10 @@
 //! Compressed capture files: gzip (RFC 1952), Zstandard (RFC 8878) and LZ4
 //! (the LZ4 frame format). A file's compression is recognised by its first
 //! bytes, never by its name, and the decompressed bytes are read as they are
-//! needed, so the record limit of [`Limits`] bounds what is held.
+//! needed, so what is held is bounded by the record limit of [`Limits`] and,
+//! for Zstandard, the frame's window, at most 128 MiB (the decoder's limit).
+//! A checksum the file carries is compared with the data, and a difference is
+//! an error.
 
 use std::io::{self, Read, Write};
 
@@ -67,9 +70,9 @@ pub fn decompress<'a, R: Read + 'a>(
     let stream: Box<dyn Read + 'a> = match compression {
         Compression::None => Box::new(src),
         Compression::Gzip => Box::new(MultiGzDecoder::new(src)),
-        Compression::Zstd => Box::new(Frames::new(src, ZSTD_MAGIC, zstd_frame, |d| d.into_inner())),
+        Compression::Zstd => Box::new(Frames::new(src, ZSTD_MAGIC, zstd_frame, |d| zstd_end(*d))),
         Compression::Lz4 => Box::new(Frames::new(src, LZ4_MAGIC_NUMBER, lz4_frame, |d| {
-            d.into_inner()
+            Ok(d.into_inner())
         })),
     };
     Ok((compression, stream))
@@ -122,7 +125,7 @@ impl<R: Read> Read for Peeked<R> {
 struct Frames<R: Read, D> {
     magic: u32,
     start: fn(Peeked<R>) -> io::Result<D>,
-    end: fn(D) -> Peeked<R>,
+    end: fn(D) -> io::Result<Peeked<R>>,
     state: FrameState<R, D>,
 }
 
@@ -137,7 +140,7 @@ impl<R: Read, D: Read> Frames<R, D> {
         src: Peeked<R>,
         magic: u32,
         start: fn(Peeked<R>) -> io::Result<D>,
-        end: fn(D) -> Peeked<R>,
+        end: fn(D) -> io::Result<Peeked<R>>,
     ) -> Self {
         Frames {
             magic,
@@ -162,7 +165,7 @@ impl<R: Read, D: Read> Read for Frames<R, D> {
                         self.state = FrameState::In(frame);
                         return Ok(n);
                     }
-                    self.state = FrameState::Between((self.end)(frame));
+                    self.state = FrameState::Between((self.end)(frame)?);
                 }
                 FrameState::Between(mut src) => {
                     let mut magic = [0u8; 4];
@@ -200,12 +203,26 @@ impl<R: Read, D: Read> Read for Frames<R, D> {
     }
 }
 
-fn zstd_frame<R: Read>(
-    src: Peeked<R>,
-) -> io::Result<Box<StreamingDecoder<Peeked<R>, FrameDecoder>>> {
+type ZstdDecoder<R> = StreamingDecoder<Peeked<R>, FrameDecoder>;
+
+fn zstd_frame<R: Read>(src: Peeked<R>) -> io::Result<Box<ZstdDecoder<R>>> {
     StreamingDecoder::new(src)
         .map(Box::new)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// The end of a Zstandard frame. The decoder calculates the content checksum
+/// (RFC 8878 section 3.1.1) and leaves the comparison to its caller.
+fn zstd_end<R: Read>(decoder: ZstdDecoder<R>) -> io::Result<Peeked<R>> {
+    let (src, frame) = decoder.into_parts();
+    let stored = frame.get_checksum_from_data();
+    if stored.is_some() && stored != frame.get_calculated_checksum() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a Zstandard frame's content checksum does not match its data",
+        ));
+    }
+    Ok(src)
 }
 
 fn lz4_frame<R: Read>(src: Peeked<R>) -> io::Result<lz4_flex::frame::FrameDecoder<Peeked<R>>> {

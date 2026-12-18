@@ -301,7 +301,8 @@ still reported, and the exit status is 1.
 `mind cap edit` copies a capture file with changes, as the editcap manual
 page describes them. Packets keep their bytes and options unless an option
 changes them, and the output has the input's format unless `--format` names
-another.
+another. An option that can change how long a pcapng section is writes the
+section length as "not given" (-1). The output may not be the input file.
 
 ```bash
 mind cap edit in.pcapng out.pcapng 4 10-20              # drop packets 4 and 10 to 20
