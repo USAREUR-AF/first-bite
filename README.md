@@ -298,6 +298,31 @@ mind cap info *.pcap.gz --json                   # one JSON array, raw values
 A file that cannot be read is reported on standard error; the others are
 still reported, and the exit status is 1.
 
+`mind cap edit` copies a capture file with changes, as the editcap manual
+page describes them. Packets keep their bytes and options unless an option
+changes them, and the output has the input's format. An option that can change
+how long a pcapng section is writes the section length as "not given" (-1). The
+output may not be the input file.
+
+```bash
+mind cap edit in.pcapng out.pcapng 4 10-20              # drop packets 4 and 10 to 20
+mind cap edit in.pcapng out.pcapng --keep 10-20         # keep only those
+mind cap edit in.pcapng out.pcapng --from 2026-03-04T12:00:00Z --before 2026-03-04T13:00:00Z
+mind cap edit in.pcapng out.pcapng --snaplen 96 --compress zstd
+mind cap edit in.pcapng out.pcapng --comment "7:first retransmission"
+mind cap edit in.pcapng out.pcapng --split-seconds 3600 # out_00000_<UTC time>.pcapng, ...
+```
+
+| Option | Does |
+|---|---|
+| `PACKETS`, `--keep` | drop the listed packets (`7`, `4-9`), or write only them |
+| `--from`, `--before` | keep packets at or after, and before, a time: `YYYY-MM-DDTHH:MM:SS[.n]` with `Z` or an offset, or seconds since 1970 |
+| `--snaplen`, `--adjust-original` | keep at most that many captured bytes; lower the original length by what is cut |
+| `--time-shift` | add a signed number of seconds to every packet's time |
+| `--comment N:TEXT`, `--keep-comments` | set packet N's comment, or add it to the packet's comments (pcapng) |
+| `--split-packets`, `--split-seconds` | a new file every N packets, or every interval from the first packet |
+| `--compress` | `gzip`, `zstd` or `lz4` |
+
 ## Write a dictionary
 
 Start from [`dictionaries/weather-station`](dictionaries/weather-station) and

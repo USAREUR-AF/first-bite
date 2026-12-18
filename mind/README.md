@@ -74,6 +74,14 @@ for one JSON array. pcap and pcapng files are read, compressed with gzip,
 Zstandard or LZ4 or not, through the [`capfile`](../capfile) crate. The code
 is [`src/cap.rs`](src/cap.rs).
 
+`mind cap edit <infile> <outfile> [packets]` copies a capture file with
+changes: drop the listed packets or, with `--keep`, write only them; keep a
+time window (`--from`, `--before`); cut packets (`--snaplen`,
+`--adjust-original`); shift times (`--time-shift`); set packet comments
+(`--comment N:TEXT`, `--keep-comments`); split the output (`--split-packets`,
+`--split-seconds`); compress it (`--compress`). The code is
+[`src/cap/edit.rs`](src/cap/edit.rs).
+
 ## Frame sources
 
 | Source | Selected by | Reads |
@@ -87,6 +95,8 @@ is [`src/cap.rs`](src/cap.rs).
 | File | What |
 |---|---|
 | [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
+| [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |
+| [`src/cap/time.rs`](src/cap/time.rs) | times on the `mind cap` command line, and in UTC |
 | [`src/cli.rs`](src/cli.rs) | command-line options |
 | [`src/main.rs`](src/main.rs) | start-up: environment file, dictionary, publishers, sinks, the run loop |
 | [`src/source.rs`](src/source.rs) | `FrameSource` and its three implementations |

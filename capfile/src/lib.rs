@@ -24,9 +24,11 @@ pub use pcap_file;
 
 mod annotations;
 mod compression;
+mod edit;
 mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
 pub use compression::{decompress, CompressedWriter, Compression};
+pub use edit::{Packet, PacketEdit, Tracker};
 pub use summary::{InterfaceSummary, Summary};
 
 /// The two capture file formats.
