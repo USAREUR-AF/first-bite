@@ -243,14 +243,15 @@ impl Output {
             let path = self.base.clone();
             self.open(&path)?;
         }
+        // The tracker holds the headers for the next file, as they were read.
+        let is_header = tracker
+            .headers()
+            .iter()
+            .any(|h| h.bytes() == record.bytes());
         let record = self.relink(&record)?;
         match &mut self.writer {
             Some(w) => w.write(&record).map_err(|e| write_error(&self.base, e)),
             None => {
-                let is_header = tracker
-                    .headers()
-                    .iter()
-                    .any(|h| h.bytes() == record.bytes());
                 if !is_header {
                     self.pending.push(record);
                 }

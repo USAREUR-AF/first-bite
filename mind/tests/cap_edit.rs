@@ -669,3 +669,49 @@ fn split_seconds_counts_from_the_first_packet_that_has_a_time() {
         ]
     );
 }
+
+/// A little-endian pcap file of Ethernet packets: (seconds, fraction, data).
+fn pcap(nano: bool, packets: &[(u64, u32, &[u8])]) -> Vec<u8> {
+    let mut v = Vec::new();
+    le32(&mut v, if nano { 0xA1B2_3C4D } else { 0xA1B2_C3D4 });
+    le16(&mut v, 2);
+    le16(&mut v, 4);
+    le32(&mut v, 0);
+    le32(&mut v, 0);
+    le32(&mut v, 65535);
+    le32(&mut v, 1);
+    for (seconds, frac, data) in packets {
+        le32(&mut v, *seconds as u32);
+        le32(&mut v, *frac);
+        le32(&mut v, data.len() as u32);
+        le32(&mut v, data.len() as u32);
+        v.extend_from_slice(data);
+    }
+    v
+}
+
+#[test]
+fn the_link_type_is_replaced_in_every_split_file() {
+    let d = Dir::new("linktype-split");
+    let packets: [(u64, u32, &[u8]); 5] = [(1, 0, &[1; 8]); 5];
+    let raw = serde_json::json!([{"value": 101, "name": "RAW"}]);
+    for (name, file) in [("in.pcapng", five().0), ("in.pcap", pcap(false, &packets))] {
+        let input = d.file(name, &file);
+        for split in [["--split-packets", "2"], ["--split-seconds", "60"]] {
+            let output = d.path(&format!("out{}", &name[2..]));
+            edit(&[&input, &output, "--link-type", "RAW", split[0], split[1]]);
+            let names = split_files(&d);
+            let count = if split[0] == "--split-packets" { 3 } else { 1 };
+            assert_eq!(names.len(), count, "{name} {split:?}");
+            let mut packets = 0;
+            for n in names {
+                let report = info(&d.path(&n));
+                assert_eq!(report["link_types"], raw, "{n}");
+                assert_eq!(report["interfaces"].as_array().unwrap().len(), 1, "{n}");
+                packets += packets_of(&d.path(&n));
+                fs::remove_file(d.path(&n)).unwrap();
+            }
+            assert_eq!(packets, 5, "{name} {split:?}");
+        }
+    }
+}
