@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::pipeline::{Pipeline, Skip};
 use crate::source::{CaptureStats, FrameSource};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use datamodels::packets::PacketInfoWithParsedMessage;
 use log::{debug, info, log_enabled, warn, Level};
 use serde::Serialize;
@@ -57,7 +57,7 @@ pub struct OutputFile {
 impl OutputFile {
     /// Create `completelog_<UTC time>.log` in the working directory.
     pub fn create() -> Result<Self, Error> {
-        let path = format!("completelog_{}.log", Utc::now().format("%Y%m%d%H%M%S"));
+        let path = complete_log_name(Utc::now());
         let file = create_private(&path).map_err(|source| Error::OutputFile {
             path: path.clone(),
             source,
@@ -212,5 +212,22 @@ impl LossReport {
             }
         }
         self.dropped_before = dropped;
+    }
+}
+
+/// `completelog_<UTC time to the second>.log`.
+fn complete_log_name(now: DateTime<Utc>) -> String {
+    format!("completelog_{}.log", now.format("%Y%m%d%H%M%S"))
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::complete_log_name;
+    use chrono::{TimeZone, Utc};
+
+    #[test]
+    fn the_output_file_is_named_by_its_utc_time_to_the_second() {
+        let now = Utc.timestamp_opt(1_772_600_767, 999_999_999).unwrap();
+        assert_eq!(complete_log_name(now), "completelog_20260304050607.log");
     }
 }

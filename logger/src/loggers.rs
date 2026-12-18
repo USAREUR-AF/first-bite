@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use env_logger::fmt::Formatter;
 use log::Record;
 
@@ -60,6 +60,11 @@ pub fn single_line(message: &str) -> Cow<'_, str> {
     Cow::Owned(line)
 }
 
+/// The time at the start of a log line, in UTC, to the millisecond.
+fn log_time(now: DateTime<Utc>) -> String {
+    now.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
+}
+
 pub fn setup_logger(metadata: &LogMetadata) {
     let metadata_json = metadata.to_json().unwrap_or_else(|e| {
         eprintln!("Error converting metadata to JSON: {}", e);
@@ -68,7 +73,7 @@ pub fn setup_logger(metadata: &LogMetadata) {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format(move |buf: &mut Formatter, record: &Record| {
-            let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f");
+            let timestamp = log_time(Utc::now());
             let message = record.args().to_string();
             let message = single_line(&message);
             let level_str = match record.level() {
@@ -115,8 +120,16 @@ pub fn setup_logger(metadata: &LogMetadata) {
 
 #[cfg(test)]
 mod tests {
-    use super::single_line;
+    use super::{log_time, single_line};
+    use chrono::{TimeZone, Utc};
     use std::borrow::Cow;
+
+    #[test]
+    fn the_time_is_cut_to_the_millisecond() {
+        let at = |nanos| log_time(Utc.timestamp_opt(1_772_625_600, nanos).unwrap());
+        assert_eq!(at(0), "2026-03-04 12:00:00.000");
+        assert_eq!(at(123_999_999), "2026-03-04 12:00:00.123");
+    }
 
     #[test]
     fn ordinary_text_is_not_copied() {

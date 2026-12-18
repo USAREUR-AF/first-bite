@@ -461,6 +461,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_request_date_is_in_http_form_without_a_fraction_of_a_second() {
+        let at = |unix: i64, nanos: u32| http_date(Utc.timestamp_opt(unix, nanos).unwrap());
+        assert_eq!(
+            at(1_772_625_600, 999_999_999),
+            "Wed, 04 Mar 2026 12:00:00 GMT"
+        );
+        // A one-digit day keeps its leading zero; every weekday and month is
+        // its three-letter English name.
+        assert_eq!(at(1_767_225_599, 0), "Wed, 31 Dec 2025 23:59:59 GMT");
+        assert_eq!(at(1_782_604_800, 0), "Sun, 28 Jun 2026 00:00:00 GMT");
+        assert_eq!(at(1_788_566_400, 0), "Sat, 05 Sep 2026 00:00:00 GMT");
+    }
+
     #[tokio::test]
     async fn record_is_stored_under_both_names_with_the_configured_api_version() {
         let stub = HttpStub::answering(&[201, 201]);

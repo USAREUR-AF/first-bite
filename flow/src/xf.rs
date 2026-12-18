@@ -460,6 +460,23 @@ mod engine {
             );
         }
 
+        /// The time is cut, not rounded, to whole milliseconds, in the
+        /// date-time and in the milliseconds the engine is given.
+        #[test]
+        fn the_time_is_cut_to_whole_milliseconds() {
+            let xf = xf("to: cot-xml\ncontext: { type: a-f-G, how: m-g }\nstale_minutes: 10\n");
+            let now = Utc.timestamp_opt(1_772_625_600, 123_999_999).unwrap();
+            let converted = xf.convert_at(POSITION, now).unwrap();
+            assert_eq!(converted.datetime, "2026-03-04T12:00:00.123Z");
+            assert!(
+                converted
+                    .text
+                    .contains(r#" time="2026-03-04T12:00:00.123Z""#),
+                "{}",
+                converted.text
+            );
+        }
+
         #[test]
         fn another_target_is_published_with_its_format_named() {
             let xf = xf("to: geojson\n");

@@ -88,6 +88,16 @@ mod tests {
         assert_eq!(topic_path("///"), "_");
         assert_eq!(topic_path("..."), "...");
 
+        // A fraction of a second is left out of the name.
+        let now = Utc.timestamp_opt(1_772_600_767, 999_999_999).unwrap();
+        assert_eq!(
+            time_then_topic("WX", b"{}", "json", now),
+            format!(
+                "all-time-topic/2026/03/04/05/06/07/WX/{}.json",
+                sha256_hex(b"{}")
+            )
+        );
+
         let now = Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap();
         for name in [
             time_then_topic("../../../etc", b"{}", "json", now),

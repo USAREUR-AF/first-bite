@@ -138,5 +138,16 @@ mod tests {
         let lines = fs::read_to_string(&path).unwrap().lines().count();
         assert!((KEPT_LINES..=KEPT_LINES + 60).contains(&lines), "{lines}");
         let _ = fs::remove_file(&path);
+
+        // A clock reading with a fraction of a second keeps it, in the
+        // fewest whole groups of three digits.
+        let from = Utc.timestamp_opt(1_772_625_600, 250_000_000).unwrap();
+        let to = Utc.timestamp_opt(1_772_625_610, 250_000_001).unwrap();
+        append_counts(&path, from, to, &counts).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "\"2026-03-04T12:00:00.250Z::2026-03-04T12:00:10.250000001Z\": {\"WX/Heartbeat\": 2}\n"
+        );
+        let _ = fs::remove_file(&path);
     }
 }

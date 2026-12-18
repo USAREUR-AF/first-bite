@@ -316,6 +316,13 @@ pub(crate) mod tests {
     /// which run from 2026-11 for a hundred years.
     pub(crate) const NOW: i64 = 1_798_761_600;
 
+    #[test]
+    fn times_are_written_to_the_minute_in_utc() {
+        assert_eq!(utc(1_772_625_659), "2026-03-04 12:00 UTC");
+        assert_eq!(utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc(i64::MAX), format!("{} s after 1970", i64::MAX));
+    }
+
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/goat")

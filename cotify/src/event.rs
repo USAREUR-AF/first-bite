@@ -333,6 +333,22 @@ mod tests {
         assert_eq!(event_times(noon(), 5).2, "2026-03-04T12:05:00+00:00");
     }
 
+    /// A clock reading carries a fraction of a second: it is written with
+    /// 3, 6 or 9 digits, the fewest that hold it exactly.
+    #[test]
+    fn a_fraction_of_a_second_is_written_in_the_fewest_whole_groups_of_digits() {
+        let at = |nanos: u32| event_times(noon_plus_nanos(nanos), 1);
+        assert_eq!(at(500_000_000).0, "2026-03-04T12:00:00.500+00:00");
+        assert_eq!(at(500_000_000).2, "2026-03-04T12:01:00.500+00:00");
+        assert_eq!(at(123_456_000).0, "2026-03-04T12:00:00.123456+00:00");
+        assert_eq!(at(123_456_789).0, "2026-03-04T12:00:00.123456789+00:00");
+        assert_eq!(at(1).0, "2026-03-04T12:00:00.000000001+00:00");
+    }
+
+    fn noon_plus_nanos(nanos: u32) -> DateTime<Utc> {
+        Utc.timestamp_opt(1_772_625_600, nanos).unwrap()
+    }
+
     /// The textbook forward conversion, written out here so the function
     /// under test is checked against something it does not share code with.
     fn geodetic_to_ecef(latitude: f64, longitude: f64, altitude: f64) -> (f64, f64, f64) {
