@@ -1,0 +1,339 @@
+//! `mind cap edit` on capture files built in the test, checked with
+//! `mind cap info --json` and byte for byte.
+
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+/// 2026-03-04T12:00:00Z.
+const START: u64 = 1_772_625_600;
+
+fn le16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn le32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+fn block(block_type: u32, body: &[u8]) -> Vec<u8> {
+    let len = 12 + body.len() as u32;
+    let mut v = Vec::new();
+    le32(&mut v, block_type);
+    le32(&mut v, len);
+    v.extend_from_slice(body);
+    le32(&mut v, len);
+    v
+}
+
+fn option(code: u16, value: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    le16(&mut v, code);
+    le16(&mut v, value.len() as u16);
+    v.extend_from_slice(value);
+    v.resize(v.len().div_ceil(4) * 4, 0);
+    v
+}
+
+fn shb() -> Vec<u8> {
+    let mut body = Vec::new();
+    le32(&mut body, 0x1A2B_3C4D);
+    le16(&mut body, 1);
+    le16(&mut body, 0);
+    body.extend_from_slice(&(-1i64).to_le_bytes());
+    block(0x0A0D_0D0A, &body)
+}
+
+fn idb() -> Vec<u8> {
+    let mut body = Vec::new();
+    le16(&mut body, 1);
+    le16(&mut body, 0);
+    le32(&mut body, 65535);
+    block(1, &body)
+}
+
+/// An enhanced packet of 40 bytes of `fill`, at START + `seconds` in
+/// microseconds, with an optional comment.
+fn epb(seconds: u64, fill: u8, comment: Option<&[u8]>) -> Vec<u8> {
+    let ts = (START + seconds) * 1_000_000;
+    let mut body = Vec::new();
+    le32(&mut body, 0);
+    le32(&mut body, (ts >> 32) as u32);
+    le32(&mut body, ts as u32);
+    le32(&mut body, 40);
+    le32(&mut body, 40);
+    body.extend(vec![fill; 40]);
+    if let Some(c) = comment {
+        body.extend(option(1, c));
+        body.extend(option(0, b""));
+    }
+    block(6, &body)
+}
+
+/// Five packets one second apart; the third has a comment.
+fn five() -> (Vec<u8>, Vec<Vec<u8>>) {
+    let packets: Vec<Vec<u8>> = (0..5)
+        .map(|i| epb(i, i as u8 + 1, (i == 2).then_some(&b"old"[..])))
+        .collect();
+    let mut file = shb();
+    file.extend(idb());
+    for p in &packets {
+        file.extend_from_slice(p);
+    }
+    (file, packets)
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("mind-cap-edit-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+
+    fn file(&self, name: &str, bytes: &[u8]) -> String {
+        let p = self.0.join(name);
+        fs::write(&p, bytes).unwrap();
+        p.to_str().unwrap().to_string()
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_string()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn mind(args: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_mind"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+fn edit(args: &[&str]) {
+    let mut all = vec!["cap", "edit"];
+    all.extend_from_slice(args);
+    let (code, _, err) = mind(&all);
+    assert_eq!(code, Some(0), "mind {all:?}: {err}");
+}
+
+fn info(path: &str) -> Value {
+    let (code, out, err) = mind(&["cap", "info", "--json", path]);
+    assert_eq!(code, Some(0), "{err}");
+    serde_json::from_str::<Value>(&out).unwrap()[0].clone()
+}
+
+fn packets_of(path: &str) -> u64 {
+    info(path)["packets"].as_u64().unwrap()
+}
+
+#[test]
+fn listed_packets_are_dropped_and_the_rest_copied_byte_for_byte() {
+    let d = Dir::new("drop");
+    let (file, packets) = five();
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "2", "4-5"]);
+    let mut expected = shb();
+    expected.extend(idb());
+    expected.extend_from_slice(&packets[0]);
+    expected.extend_from_slice(&packets[2]);
+    assert_eq!(fs::read(&out).unwrap(), expected);
+}
+
+#[test]
+fn with_keep_only_the_listed_packets_are_written() {
+    let d = Dir::new("keep");
+    let (file, packets) = five();
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--keep", "2-3"]);
+    let bytes = fs::read(&out).unwrap();
+    assert!(bytes.ends_with(&[packets[1].clone(), packets[2].clone()].concat()));
+    assert_eq!(packets_of(&out), 2);
+}
+
+#[test]
+fn a_time_window_keeps_packets_on_or_after_its_start_and_before_its_end() {
+    let d = Dir::new("window");
+    let input = d.file("in.pcapng", &five().0);
+    for (from, before, expected) in [
+        ("2026-03-04T12:00:01Z", "2026-03-04T12:00:03Z", 2),
+        (
+            "2026-03-04 13:00:01+01:00",
+            "2026-03-04T12:00:03.000000001Z",
+            3,
+        ),
+        ("1772625601.5", "1772625700", 3),
+        ("1772625601,000000000", "1772625602", 1),
+    ] {
+        let out = d.path("out.pcapng");
+        edit(&[&input, &out, "--from", from, "--before", before]);
+        assert_eq!(packets_of(&out), expected, "{from} to {before}");
+    }
+}
+
+#[test]
+fn a_time_without_a_zone_is_refused() {
+    let d = Dir::new("zone");
+    let input = d.file("in.pcapng", &five().0);
+    let (code, _, err) = mind(&[
+        "cap",
+        "edit",
+        &input,
+        &d.path("out.pcapng"),
+        "--from",
+        "2026-03-04T12:00:00",
+    ]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("Z or an offset"), "{err}");
+}
+
+#[test]
+fn packets_are_cut_to_the_snaplen_and_their_original_length_adjusted_on_request() {
+    let d = Dir::new("snap");
+    let input = d.file("in.pcapng", &five().0);
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--snaplen", "10"]);
+    let i = info(&out);
+    assert_eq!(
+        (i["captured_bytes"].as_u64(), i["data_bytes"].as_u64()),
+        (Some(50), Some(200))
+    );
+    assert_eq!(
+        i["packet_comments"][0]["comment"], "old",
+        "options survive the cut"
+    );
+    edit(&[&input, &out, "--snaplen", "10", "--adjust-original"]);
+    let i = info(&out);
+    assert_eq!(
+        (i["captured_bytes"].as_u64(), i["data_bytes"].as_u64()),
+        (Some(50), Some(50))
+    );
+}
+
+#[test]
+fn times_are_shifted_by_a_signed_number_of_seconds() {
+    let d = Dir::new("shift");
+    let input = d.file("in.pcapng", &five().0);
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--time-shift", "-0.5"]);
+    assert_eq!(info(&out)["earliest"], "2026-03-04T11:59:59.500000000Z");
+    edit(&[&input, &out, "--time-shift", "3600"]);
+    assert_eq!(info(&out)["latest"], "2026-03-04T13:00:04.000000000Z");
+}
+
+#[test]
+fn comments_replace_a_packets_comments_or_are_added_to_them() {
+    let d = Dir::new("comment");
+    let input = d.file("in.pcapng", &five().0);
+    let out = d.path("out.pcapng");
+    edit(&[
+        &input,
+        &out,
+        "--comment",
+        "3:new",
+        "--comment",
+        "1:first one",
+    ]);
+    let comments = info(&out)["packet_comments"].clone();
+    assert_eq!(
+        comments,
+        serde_json::json!([{"packet": 1, "comment": "first one"}, {"packet": 3, "comment": "new"}])
+    );
+    edit(&[&input, &out, "--comment", "3:new", "--keep-comments"]);
+    let comments = info(&out)["packet_comments"].clone();
+    assert_eq!(
+        comments,
+        serde_json::json!([{"packet": 3, "comment": "old"}, {"packet": 3, "comment": "new"}])
+    );
+}
+
+#[test]
+fn a_pcap_file_takes_no_comments() {
+    let d = Dir::new("pcapcomment");
+    let mut pcap = Vec::new();
+    le32(&mut pcap, 0xA1B2_C3D4);
+    le16(&mut pcap, 2);
+    le16(&mut pcap, 4);
+    pcap.extend([0; 8]);
+    le32(&mut pcap, 65535);
+    le32(&mut pcap, 1);
+    let input = d.file("in.pcap", &pcap);
+    let (code, _, err) = mind(&[
+        "cap",
+        "edit",
+        &input,
+        &d.path("out.pcap"),
+        "--comment",
+        "1:x",
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("pcap"), "{err}");
+}
+
+fn split_files(d: &Dir) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(&d.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("out_"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn split_by_packets_names_each_file_by_its_number_and_first_packet_time() {
+    let d = Dir::new("splitn");
+    let input = d.file("in.pcapng", &five().0);
+    edit(&[&input, &d.path("out.pcapng"), "--split-packets", "2"]);
+    let names = split_files(&d);
+    assert_eq!(
+        names,
+        [
+            "out_00000_20260304120000.pcapng",
+            "out_00001_20260304120002.pcapng",
+            "out_00002_20260304120004.pcapng"
+        ]
+    );
+    let counts: Vec<u64> = names.iter().map(|n| packets_of(&d.path(n))).collect();
+    assert_eq!(counts, [2, 2, 1]);
+}
+
+#[test]
+fn split_by_seconds_starts_a_file_each_interval() {
+    let d = Dir::new("splits");
+    let input = d.file("in.pcapng", &five().0);
+    edit(&[&input, &d.path("out.pcapng"), "--split-seconds", "1.5"]);
+    let names = split_files(&d);
+    let counts: Vec<u64> = names.iter().map(|n| packets_of(&d.path(n))).collect();
+    // Intervals from 12:00:00: [0, 1.5) [1.5, 3) [3, 4.5).
+    assert_eq!(counts, [2, 1, 2]);
+    assert_eq!(names[1], "out_00001_20260304120002.pcapng");
+}
+
+#[test]
+fn the_output_is_compressed_on_request() {
+    let d = Dir::new("compress");
+    let input = d.file("in.pcapng", &five().0);
+    for kind in ["gzip", "zstd", "lz4"] {
+        let out = d.path(&format!("out.{kind}"));
+        edit(&[&input, &out, "--compress", kind]);
+        let i = info(&out);
+        assert_eq!(i["compression"], kind);
+        assert_eq!(i["packets"], 5);
+    }
+}

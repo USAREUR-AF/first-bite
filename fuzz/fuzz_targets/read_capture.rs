@@ -5,10 +5,12 @@
 //! written equals the input up to the end of the last record read. Each
 //! record's comments, processes and name records are read; a record that
 //! takes a new comment reads it back, and name records that encode again
-//! read back the same.
+//! read back the same. Every packet goes through a `capfile::Tracker`: an
+//! edit that changes nothing gives back its bytes, and a cut to 3 bytes
+//! leaves no more than 3.
 #![no_main]
 
-use capfile::{Limits, Reader, Record, Writer};
+use capfile::{Limits, PacketEdit, Reader, Record, Tracker, View, Writer};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -18,6 +20,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let mut writer = Writer::new(Vec::new());
+    let mut tracker = Tracker::default();
     let mut end = 0u64;
     for record in reader {
         let Ok(record) = record else {
@@ -28,6 +31,20 @@ fuzz_target!(|data: &[u8]| {
         let _ = format!("{:?}", record.view());
         let _ = record.comments();
         let _ = record.process_threads();
+        if tracker.add(&record).is_some() {
+            if let Ok(same) = tracker.rewrite(&record, &PacketEdit::default()) {
+                assert_eq!(same.bytes(), record.bytes());
+            }
+            let cut = PacketEdit { snaplen: Some(3), adjust_original: true, time: None };
+            if let Ok(cut) = tracker.rewrite(&record, &cut) {
+                let captured = match cut.view() {
+                    View::PcapPacket(p) => p.data.len(),
+                    View::Block(capfile::pcap_file::pcapng::Block::EnhancedPacket(p)) => p.data.len(),
+                    other => panic!("a rewrite gave {other:?}"),
+                };
+                assert!(captured <= 3);
+            }
+        }
         if let Ok(edited) = record.with_comments(&["fuzz"]) {
             assert_eq!(edited.comments().expect("the edited options read"), ["fuzz"]);
         }

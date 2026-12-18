@@ -190,3 +190,17 @@ pub fn name_value(address: &[u8], names: &[&str]) -> Vec<u8> {
     }
     v
 }
+
+/// if_tsresol (code 9): 10^-n seconds per unit.
+pub fn if_tsresol(n: u8) -> (u16, Vec<u8>) {
+    (9, vec![n])
+}
+
+/// if_tsoffset (code 14): seconds added to every time, in section order.
+pub fn if_tsoffset(o: Order, seconds: i64) -> (u16, Vec<u8>) {
+    let v = match o {
+        Order::Little => seconds.to_le_bytes(),
+        Order::Big => seconds.to_be_bytes(),
+    };
+    (14, v.to_vec())
+}
