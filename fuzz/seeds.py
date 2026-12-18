@@ -12,6 +12,9 @@
                    as a raw IP packet, and wrapped in each tunnel the pipeline
                    unwraps (GRE, ERSPAN types I to III, VXLAN), each after its
                    option byte.
+  read_capture     the pcap files in examples/ as shipped, and the frames of
+                   examples/weather-station.pcap rewritten as pcapng in each
+                   byte order and as two sections, one of each order.
 
 The corpus is generated, not committed: a seed never goes stale against the
 dictionaries. Standard library only. Each input is named by its SHA-1, as
@@ -98,6 +101,24 @@ def pcap_frames(path: Path):
         at += 16 + captured
 
 
+def pcapng_block(order: str, block_type: int, body: bytes) -> bytes:
+    body += bytes(-len(body) % 4)
+    length = 12 + len(body)
+    return struct.pack(order + "II", block_type, length) + body + struct.pack(order + "I", length)
+
+
+def pcapng_section(order: str, frames) -> bytes:
+    """A section header, an Ethernet interface and one enhanced packet per
+    frame, laid out as draft-ietf-opsawg-pcapng gives them."""
+    shb = struct.pack(order + "IHHq", 0x1A2B3C4D, 1, 0, -1)
+    idb = struct.pack(order + "HHI", 1, 0, 65535)
+    blocks = [pcapng_block(order, 0x0A0D0D0A, shb), pcapng_block(order, 1, idb)]
+    for n, frame in enumerate(frames):
+        epb = struct.pack(order + "IIIII", 0, 0, n, len(frame), len(frame)) + frame
+        blocks.append(pcapng_block(order, 6, epb))
+    return b"".join(blocks)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "fuzz" / "corpus")
@@ -135,6 +156,13 @@ def main() -> int:
         ]
         for options, data in wrapped:
             write(out / "frame_pipeline", bytes([index | options]) + data)
+
+    for capture in sorted((ROOT / "examples").glob("*.pcap")):
+        write(out / "read_capture", capture.read_bytes())
+    frames = list(pcap_frames(ROOT / "examples" / "weather-station.pcap"))
+    for order in "<>":
+        write(out / "read_capture", pcapng_section(order, frames))
+    write(out / "read_capture", pcapng_section("<", frames[:1]) + pcapng_section(">", frames[1:]))
 
     for target in sorted(p for p in out.iterdir() if p.is_dir()):
         print(f"{target}: {len(list(target.iterdir()))} inputs")

@@ -1,0 +1,13 @@
+[package]
+name = "capfile"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "reads and writes pcap and pcapng capture files one record at a time, and copies them byte for byte"
+
+[dependencies]
+# The slice parsers only (PcapParser, PcapNgParser): capfile does its own
+# framing and reading, so the crate's streaming readers are not used.
+pcap-file = "=3.0.0"
+thiserror.workspace = true

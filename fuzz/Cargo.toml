@@ -18,6 +18,7 @@ cargo-fuzz = true
 
 [dependencies]
 bite = { path = "../bite", default-features = false }
+capfile = { path = "../capfile" }
 libfuzzer-sys = "0.4"
 # Without the object-storage sinks: the pipeline does not use them.
 mind = { path = "../mind", default-features = false }
@@ -40,6 +41,13 @@ bench = false
 [[bin]]
 name = "frame_pipeline"
 path = "fuzz_targets/frame_pipeline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_capture"
+path = "fuzz_targets/read_capture.rs"
 test = false
 doc = false
 bench = false
