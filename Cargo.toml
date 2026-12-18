@@ -23,6 +23,7 @@ publish = false
 
 [workspace.dependencies]
 bite = { path = "bite" }
+capfile = { path = "capfile" }
 cotify = { path = "cotify" }
 datamodels = { path = "datamodels" }
 flow = { path = "flow" }

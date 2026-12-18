@@ -10,7 +10,7 @@ target here, built with [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz).
 | `decode_payload` | 8 bytes of frame identifier, then a payload | every interface of every shipped dictionary: message type, `decode`, `decode_frame`, every message's fields, rendering and JSON |
 | `load_dictionary` | NUL-separated path and text pairs, then a payload | `Dictionary::from_files`, the issues, the JSON Schemas, the test vectors, then decoding the payload with the dictionary that loaded |
 | `read_capture` | a capture file | `capfile::Reader` with a 64 KiB record limit over pcap and pcapng, each record's view printed, and a `capfile::Writer` copy that must equal the input up to the last record read |
-| `read_compressed` | a capture file that may be compressed | `capfile::decompress` (gzip, Zstandard, LZ4, recognised by the first bytes), then `capfile::Reader` over at most 1 MiB of what it yields |
+| `read_compressed` | a capture file that may be compressed | `capfile::decompress` (gzip, Zstandard, LZ4, recognised by the first bytes), then `capfile::Reader` over at most 1 MiB of what it yields, each record added to a `capfile::Summary` |
 | `frame_pipeline` | one byte of options, then a frame | `mind::Pipeline::process`: Ethernet or raw IP, GRE, ERSPAN types I to III and VXLAN unwrapping, transport location, lookup by port, decoding, the published record |
 
 A finding is a panic, an arithmetic overflow, a memory error reported by
