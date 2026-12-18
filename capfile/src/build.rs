@@ -25,6 +25,8 @@ pub enum Direction {
 pub struct NewPacket<'a> {
     pub time: Duration,
     pub data: &'a [u8],
+    /// Its length on the link, when `data` is only its start.
+    pub original_len: Option<u32>,
     /// The number [`NewCapture::interface`] gave, or 0 for the first one.
     pub interface: u32,
     pub direction: Option<Direction>,
@@ -85,7 +87,7 @@ impl NewCapture {
         Ok((number, record))
     }
 
-    /// An enhanced packet block for a whole packet.
+    /// An enhanced packet block.
     pub fn packet(&mut self, p: &NewPacket<'_>) -> Result<Record, Error> {
         if p.interface >= self.interfaces {
             return Err(Error::Unencodable(format!(
@@ -96,12 +98,18 @@ impl NewCapture {
         let too_big = |what: &str| Error::Unencodable(format!("the packet's {what} does not fit"));
         let nanos = u64::try_from(p.time.as_nanos()).map_err(|_| too_big("time"))?;
         let len = u32::try_from(p.data.len()).map_err(|_| too_big("length"))?;
+        let original = p.original_len.unwrap_or(len);
+        if original < len {
+            return Err(Error::Unencodable(format!(
+                "the packet has {len} bytes, more than its original length of {original}"
+            )));
+        }
         let mut body = Vec::with_capacity(44 + padded(p.data.len()));
         body.extend(put_u32(E, p.interface));
         body.extend(put_u32(E, (nanos >> 32) as u32));
         body.extend(put_u32(E, nanos as u32));
         body.extend(put_u32(E, len));
-        body.extend(put_u32(E, len));
+        body.extend(put_u32(E, original));
         body.extend_from_slice(p.data);
         body.resize(20 + padded(p.data.len()), 0);
         if let Some(d) = p.direction {

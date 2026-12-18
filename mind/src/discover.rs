@@ -292,7 +292,7 @@ impl<'d> Survey<'d> {
         };
         let source = ip.header().source_addr();
         let destination = ip.header().destination_addr();
-        let length = frame.data.len() as u64;
+        let length = u64::from(frame.original_len);
         let talker = self.talkers.entry(source).or_insert_with(|| Talker {
             address: source.to_string(),
             ..Talker::default()
@@ -473,6 +473,7 @@ pub fn run(opt: &crate::cli::DiscoverOpt) -> std::process::ExitCode {
                     promiscuous: true,
                     filter: opt.filter.clone(),
                     buffer_bytes: 8 * 1024 * 1024,
+                    ..CaptureOptions::default()
                 };
                 match LiveCapture::open(iface, &options) {
                     Ok(source) => (Box::new(source), Some(Duration::from_secs(opt.seconds))),

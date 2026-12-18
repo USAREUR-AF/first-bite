@@ -40,6 +40,7 @@ fn frame(data: &[u8], seconds: u64) -> Frame<'_> {
         timestamp: at(seconds),
         link: LinkType::Ethernet,
         data,
+        original_len: data.len() as u32,
         interface: None,
     }
 }
@@ -500,4 +501,47 @@ fn the_content_type_says_what_the_bytes_are() {
     ] {
         assert_eq!(content_type(Path::new(name)), expected, "{name}");
     }
+}
+
+#[test]
+fn a_cut_frame_and_a_nanosecond_time_pass_through_to_the_slice() {
+    let dir = scratch("cut");
+    fs::create_dir_all(&dir).unwrap();
+    // A nanosecond pcap file with one Ethernet frame, 16 of its 1500 bytes
+    // captured.
+    let mut input = Vec::new();
+    for word in [
+        0xa1b2_3c4du32,
+        0x0004_0002,
+        0,
+        0,
+        16,
+        1,
+        5,
+        123_456_789,
+        16,
+        1500,
+    ] {
+        input.extend(word.to_le_bytes());
+    }
+    input.extend([7; 16]);
+    let path = dir.join("in.pcap");
+    fs::write(&path, &input).unwrap();
+    let mut source = FileCapture::open(&path, None).unwrap();
+    let mut writer = SliceWriter::new(
+        SliceOptions {
+            format: CaptureFormat::PcapNano,
+            ..options(&dir)
+        },
+        None,
+    )
+    .unwrap();
+    let frame = source.next_frame().unwrap().unwrap();
+    assert_eq!(frame.timestamp, UNIX_EPOCH + Duration::new(5, 123_456_789));
+    assert_eq!((frame.data.len(), frame.original_len), (16, 1500));
+    writer.write(&frame).unwrap();
+    writer.finish().unwrap();
+    let slice = &finished_slices(&dir, "tap").unwrap()[0];
+    // Equal after the file header, which has its own snaplen.
+    assert_eq!(fs::read(slice).unwrap()[24..], input[24..]);
 }

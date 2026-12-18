@@ -217,6 +217,10 @@ sudo BITE_DICT_PATH=/path/to/dictionary ./target/release/mind eth0
 | `--dictionary <dir>` | dictionary directory; overrides `BITE_DICT_PATH` |
 | `--filter <bpf>` | capture filter, for example `"udp port 40100"` |
 | `--no-promiscuous` | capture only frames addressed to this host |
+| `--snaplen <bytes>`, `-s` | keep only the first bytes of each frame, for example the headers; a packet that is cut is not decoded |
+| `--link-type <type>`, `-y` | capture with this link type, one of those `--list-link-types` gives |
+| `--list-interfaces`, `-D`; `<interface> --list-link-types`, `-L` | print the interfaces, or an interface's link types, and exit |
+| `--print-filter`, `-d` | print the program `--filter` compiles to, and exit |
 | `--env-file <file>` | load `KEY=VALUE` lines into the environment first |
 | `--output` | also write every record to `completelog_<time>.log` |
 | `--activate-subpubs` | run the transforms in the subpub configuration |
