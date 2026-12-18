@@ -371,11 +371,29 @@ mind cap import dump.txt out.pcap --format pcap -l RAW -a
 | `-a`, `--ascii` | leave out the line's ASCII text even where it looks like hex |
 | `--little-endian` | byte groups such as `2143` are little-endian |
 | `-l`, `-m`, `-N` | the link type, the longest packet, and the interface's name |
+| `-e`, `--ethertype` | put an Ethernet header with this EtherType before each packet |
+| `-i`, `--ip-protocol` | put an IP header with this protocol number before each packet |
+| `-u`, `--udp`; `-T`, `--tcp` | put UDP or TCP, and IP, headers with these two ports before each packet |
+| `-s`, `--sctp`; `-S`, `--sctp-data` | put SCTP and IP headers before each packet, with two ports and a verification tag, or with two ports, a payload protocol identifier and a DATA chunk header |
+| `-4`, `--ipv4`; `-6`, `--ipv6` | the addresses of those IP headers |
 | `--format`, `--compress` | as for `mind cap merge` |
 
 A packet with a wrong offset, and bytes before the first offset zero, are
-reported and left out, and the exit status is then 1. Dummy Ethernet, IP, UDP, TCP and SCTP headers and the regular
-expression mode of text2pcap are not built.
+reported and left out, and the exit status is then 1.
+
+Dummy headers let a decoder that expects whole frames read a dump of one
+protocol:
+
+```bash
+mind cap import payload.txt out.pcapng -u 1000,69       # Ethernet, IPv4 and UDP
+mind cap import payload.txt out.pcapng -T 1000,80 -D -6 2001:db8::1,2001:db8::2
+```
+
+The IP headers need the link type ETHERNET, which gets an Ethernet header too,
+RAW, IPV4 or IPV6. An inbound packet has source and destination exchanged.
+Checksums are calculated, and TCP sequence numbers count each direction's bytes
+from 0. A packet too long for its headers is reported and left out; `-m` cuts
+long packets. The regular expression mode of text2pcap is not built.
 
 ## Write a dictionary
 

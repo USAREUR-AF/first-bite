@@ -7,6 +7,7 @@
 //! mergecap and reordercap manual pages, and `mind cap import` text2pcap's.
 
 mod edit;
+pub mod headers;
 mod hexdump;
 mod import;
 mod merge;
