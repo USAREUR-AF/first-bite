@@ -372,7 +372,8 @@ mind cap merge -w ten-minutes.pcapng $(mind cap files /var/lib/tap --paths \
     --from 2026-03-04T12:00:00Z --to 2026-03-04T12:10:00Z)
 ```
 
-`--json` prints the same facts as JSON.
+The files are merged whole, so this also holds packets from shortly before and
+after the ten minutes; `mind cap edit` can cut them off by time. `--json` prints the same facts as JSON.
 
 `mind cap import` writes a capture file from a hex dump, as the text2pcap
 manual page describes it. Each line is an offset and bytes, and offset zero

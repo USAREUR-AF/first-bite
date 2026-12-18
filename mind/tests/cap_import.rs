@@ -411,3 +411,17 @@ fn a_regular_expression_that_gives_no_packets_fails() {
         assert_eq!(code, Some(2), "{options:?}: {err}");
     }
 }
+
+#[test]
+fn a_dump_without_a_packet_fails() {
+    let d = Dir::new("nothing");
+    let out = d.path("out.pcapng");
+    for text in ["", "no dump\n", "000102030405060708090a0b\n"] {
+        let input = d.file("dump.txt", text.as_bytes());
+        let err = refused(&["import", &input, &out]);
+        assert!(err.contains("no packet found"), "{text}: {err}");
+    }
+    let input = d.file("dump.txt", b"000102030405060708090a0b\n");
+    cap(&["import", &input, &out, "-o", "none"]);
+    assert_eq!(info(&out)["captured_bytes"], 12);
+}
