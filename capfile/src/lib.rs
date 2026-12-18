@@ -30,7 +30,7 @@ mod edit;
 mod merge;
 mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
-pub use build::{Direction, NewCapture};
+pub use build::{Direction, NewCapture, NewPacket};
 pub use compression::{decompress, CompressedWriter, Compression};
 pub use convert::{ToPcap, ToPcapNg};
 pub use edit::{Packet, PacketEdit, Tracker};
