@@ -1,23 +1,35 @@
 //! `mind cap`: work with capture files through `capfile`.
 //!
 //! `mind cap info` reports what the capinfos manual page describes for a
-//! capture file, as a long report for a person or as JSON.
+//! capture file, as a long report for a person or as JSON. `mind cap edit`
+//! copies a capture file with the changes the editcap manual page describes
+//! that are built here.
+
+mod edit;
+pub mod time;
 
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use capfile::{Compression, Format, Reader, Summary};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::cli::{CapAction, CapInfoOpt, CapOpt};
+use time::utc;
 
 pub fn run(opt: &CapOpt) -> ExitCode {
     match &opt.action {
         CapAction::Info(info) => run_info(info),
+        CapAction::Edit(opt) => match edit::run(opt) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("mind cap edit: {e}");
+                ExitCode::from(1)
+            }
+        },
     }
 }
 
@@ -289,55 +301,9 @@ fn link_type_name(value: u32) -> Option<&'static str> {
     })
 }
 
-/// A time since 1970-01-01 UTC as RFC 3339 with nanoseconds.
-fn utc(t: Duration) -> String {
-    let secs = t.as_secs();
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    let (y, m, d) = civil_from_days(days as i64);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:09}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60,
-        t.subsec_nanos()
-    )
-}
-
-/// The proleptic Gregorian date of a count of days since 1970-01-01, by
-/// Howard Hinnant's days-to-civil algorithm.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn times_are_written_in_utc_with_nanoseconds() {
-        assert_eq!(utc(Duration::ZERO), "1970-01-01T00:00:00.000000000Z");
-        assert_eq!(
-            utc(Duration::new(951_782_400, 1)),
-            "2000-02-29T00:00:00.000000001Z"
-        );
-        assert_eq!(
-            utc(Duration::new(4_107_542_399, 999_999_999)),
-            "2100-02-28T23:59:59.999999999Z"
-        );
-        assert_eq!(
-            utc(Duration::new(1_772_625_600, 0)),
-            "2026-03-04T12:00:00.000000000Z"
-        );
-    }
 
     #[test]
     fn control_characters_in_file_text_are_escaped() {

@@ -157,6 +157,88 @@ pub enum CapAction {
     /// encapsulation, packets, sizes, times and rates, interfaces, comments,
     /// name resolution records and SHA-256.
     Info(CapInfoOpt),
+    /// Copy a capture file, changing it on the way: drop or keep packets by
+    /// number or time, cut packets to a snaplen, shift their times, set
+    /// packet comments, split the output, compress it. The output has the
+    /// input's format, pcap or pcapng; packets keep their bytes and options
+    /// unless an option here changes them.
+    Edit(CapEditOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapEditOpt {
+    /// The capture file to read: pcap or pcapng, compressed or not.
+    #[arg(value_name = "INFILE")]
+    pub input: PathBuf,
+
+    /// The file to write. With --split-packets or --split-seconds, each file
+    /// takes _NNNNN_YYYYmmddHHMMSS before the extension: its number from
+    /// 00000 and the UTC time of its first packet.
+    #[arg(value_name = "OUTFILE")]
+    pub output: PathBuf,
+
+    /// Packet numbers, counted from 1, and ranges such as 4-9: these are
+    /// dropped, or with --keep they are the only packets written.
+    #[arg(value_name = "PACKETS", value_parser = crate::cap::time::parse_range)]
+    pub packets: Vec<(u64, u64)>,
+
+    /// Write only the listed packets.
+    #[arg(long)]
+    pub keep: bool,
+
+    /// Keep only packets at or after this time: YYYY-MM-DDTHH:MM:SS[.n]
+    /// with Z or an offset such as +01:00 (a space may stand for the T), or
+    /// seconds since 1970 with an optional fraction after . or ,.
+    #[arg(long, value_name = "TIME", value_parser = crate::cap::time::parse_time)]
+    pub from: Option<std::time::Duration>,
+
+    /// Keep only packets before this time, written as for --from.
+    #[arg(long, value_name = "TIME", value_parser = crate::cap::time::parse_time)]
+    pub before: Option<std::time::Duration>,
+
+    /// Keep at most this many captured bytes of each packet.
+    #[arg(long, value_name = "BYTES")]
+    pub snaplen: Option<usize>,
+
+    /// Lower each packet's original length by the bytes --snaplen removes.
+    #[arg(long, requires = "snaplen")]
+    pub adjust_original: bool,
+
+    /// Add this many seconds, with an optional fraction and sign, to the
+    /// time of every packet written.
+    #[arg(long, value_name = "SECONDS", allow_hyphen_values = true, value_parser = crate::cap::time::parse_shift)]
+    pub time_shift: Option<crate::cap::time::Shift>,
+
+    /// Set the comment of packet N, counted from 1 in the input. Repeat for
+    /// more packets; for one packet given twice the last one counts. It
+    /// replaces the packet's comments unless --keep-comments. pcapng only.
+    #[arg(long, value_name = "N:TEXT", value_parser = crate::cap::time::parse_comment)]
+    pub comment: Vec<(u64, String)>,
+
+    /// Add each --comment to the packet's comments instead of replacing them.
+    #[arg(long, requires = "comment")]
+    pub keep_comments: bool,
+
+    /// Start a new output file after this many packets.
+    #[arg(long, value_name = "N", conflicts_with = "split_seconds", value_parser = clap::value_parser!(u64).range(1..))]
+    pub split_packets: Option<u64>,
+
+    /// Start a new output file for each interval of this many seconds,
+    /// counted from the first packet's time.
+    #[arg(long, value_name = "SECONDS", value_parser = crate::cap::time::parse_interval)]
+    pub split_seconds: Option<std::time::Duration>,
+
+    /// Compress the output.
+    #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
+    pub compress: CompressKind,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompressKind {
+    None,
+    Gzip,
+    Zstd,
+    Lz4,
 }
 
 #[derive(Args, Debug)]
