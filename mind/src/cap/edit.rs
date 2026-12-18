@@ -2,13 +2,17 @@
 //! the options ask for. The behaviour follows the editcap manual page for
 //! the options built here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use capfile::{CompressedWriter, Compression, Format, PacketEdit, Reader, Record, Tracker, Writer};
+use capfile::pcap_file::pcapng::Block;
+use capfile::{
+    CompressedWriter, Compression, Format, PacketEdit, Reader, Record, Tracker, View, Writer,
+};
+use sha2::{Digest, Sha256};
 
 use super::time::utc_compact;
 use crate::cli::{CapEditOpt, CompressKind};
@@ -25,9 +29,13 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
             opt.input.display()
         ));
     }
-    // For a packet named twice, the last comment counts.
+    // For a packet named twice, the last comment or time counts.
     let comments: BTreeMap<u64, &str> = opt.comment.iter().map(|(n, c)| (*n, c.as_str())).collect();
-    let snaplen_or_shift = opt.snaplen.is_some() || opt.time_shift.is_some();
+    let set_times: BTreeMap<u64, Duration> = opt.set_time.iter().copied().collect();
+    let chop_start = one_chop(opt, false)?;
+    let chop_end = one_chop(opt, true)?;
+    let mut dedup = Dedup::new(opt);
+    let mut previous_time: Option<Duration> = None;
 
     let resized = changes_section_length(opt);
     let mut tracker = Tracker::default();
@@ -54,18 +62,39 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
                 continue;
             }
         }
-        let time = match (packet.time, opt.time_shift) {
+        let data = packet_data(&record);
+        if let Some(data) = data {
+            if dedup.is_duplicate(data, packet.time) {
+                continue;
+            }
+        }
+        let mut time = match (packet.time, opt.time_shift) {
             (Some(t), Some(shift)) => Some(shift.apply(t).ok_or_else(|| {
                 format!("packet {}: the shifted time is before 1970", packet.number)
             })?),
             (t, _) => t,
         };
-        let mut record = if snaplen_or_shift {
-            let edit = PacketEdit {
-                snaplen: opt.snaplen,
-                adjust_original: opt.adjust_original,
-                time: opt.time_shift.and(time),
-            };
+        if let Some(t) = set_times.get(&packet.number) {
+            time = Some(*t);
+        }
+        if let (Some(strict), Some(t), Some(previous)) = (opt.strict_order, time, previous_time) {
+            if strict.negative || t < previous {
+                time = Some(previous + strict.by);
+            }
+        }
+        previous_time = time.or(previous_time);
+        let edit = PacketEdit {
+            chop_start,
+            chop_end,
+            snaplen: opt.snaplen,
+            adjust_original: opt.adjust_original,
+            time: if time != packet.time { time } else { None },
+        };
+        let changes = edit.chop_start.is_some()
+            || edit.chop_end.is_some()
+            || edit.snaplen.is_some()
+            || edit.time.is_some();
+        let mut record = if changes {
             tracker
                 .rewrite(&record, &edit)
                 .map_err(|e| format!("packet {}: {e}", packet.number))?
@@ -100,6 +129,10 @@ fn changes_section_length(opt: &CapEditOpt) -> bool {
         from,
         before,
         snaplen,
+        dedup,
+        dedup_window,
+        dedup_seconds,
+        chop,
         comment,
         split_packets,
         split_seconds,
@@ -108,6 +141,10 @@ fn changes_section_length(opt: &CapEditOpt) -> bool {
         input: _,
         output: _,
         adjust_original: _,
+        dedup_ignore: _,
+        strict_order: _,
+        set_time: _,
+        link_type: _,
         time_shift: _,
         keep_comments: _,
         compress: _,
@@ -117,6 +154,10 @@ fn changes_section_length(opt: &CapEditOpt) -> bool {
         || from.is_some()
         || before.is_some()
         || snaplen.is_some()
+        || *dedup
+        || dedup_window.is_some()
+        || dedup_seconds.is_some()
+        || !chop.is_empty()
         || !comment.is_empty()
         || split_packets.is_some()
         || split_seconds.is_some()
@@ -156,6 +197,7 @@ struct Output {
     /// Records that are neither headers nor packets, read while no split
     /// file is open; they go into the next file after its headers.
     pending: Vec<Record>,
+    link_type: Option<u32>,
 }
 
 impl Output {
@@ -176,6 +218,17 @@ impl Output {
             in_file: 0,
             interval_start: None,
             pending: Vec::new(),
+            link_type: opt.link_type,
+        }
+    }
+
+    /// A pcap header or interface description with the --link-type value.
+    fn relink(&self, r: &Record) -> Result<Record, String> {
+        match (self.link_type, r.view()) {
+            (Some(t), View::PcapHeader(_) | View::Block(Block::InterfaceDescription(_))) => {
+                r.with_link_type(t).map_err(|e| e.to_string())
+            }
+            _ => Ok(r.clone()),
         }
     }
 
@@ -190,13 +243,15 @@ impl Output {
             let path = self.base.clone();
             self.open(&path)?;
         }
+        // The tracker holds the headers for the next file, as they were read.
+        let is_header = tracker
+            .headers()
+            .iter()
+            .any(|h| h.bytes() == record.bytes());
+        let record = self.relink(&record)?;
         match &mut self.writer {
             Some(w) => w.write(&record).map_err(|e| write_error(&self.base, e)),
             None => {
-                let is_header = tracker
-                    .headers()
-                    .iter()
-                    .any(|h| h.bytes() == record.bytes());
                 if !is_header {
                     self.pending.push(record);
                 }
@@ -254,9 +309,14 @@ impl Output {
         let path = numbered(&self.base, self.files, time);
         self.files += 1;
         self.in_file = 0;
+        let headers = tracker
+            .headers()
+            .iter()
+            .map(|h| self.relink(h))
+            .collect::<Result<Vec<_>, _>>()?;
         self.open(&path)?;
         let w = self.writer.as_mut().expect("just opened");
-        for h in tracker.headers() {
+        for h in &headers {
             w.write(h).map_err(|e| write_error(&path, e))?;
         }
         for r in self.pending.drain(..) {
@@ -295,6 +355,94 @@ impl Output {
 
     fn finish(mut self) -> Result<(), String> {
         self.close()
+    }
+}
+
+/// The bytes a packet captured, if its record parsed.
+fn packet_data(r: &Record) -> Option<&[u8]> {
+    match r.view() {
+        View::PcapPacket(p) => Some(&p.data),
+        View::Block(Block::EnhancedPacket(p)) => Some(&p.data),
+        View::Block(Block::SimplePacket(p)) => Some(&p.data),
+        View::Block(Block::Packet(p)) => Some(&p.data),
+        _ => None,
+    }
+}
+
+/// The one --chop from the start, or from the end.
+fn one_chop(opt: &CapEditOpt, from_end: bool) -> Result<Option<(usize, usize)>, String> {
+    let mut chops = opt.chop.iter().filter(|c| c.from_end == from_end);
+    let first = chops.next().map(|c| (c.offset, c.len));
+    if chops.next().is_some() {
+        return Err("give at most one --chop from the start and one from the end".into());
+    }
+    Ok(first)
+}
+
+/// Packets already written, for --dedup, --dedup-window and
+/// --dedup-seconds: each one's captured length, the SHA-256 of its bytes
+/// past --dedup-ignore, and its time.
+struct Dedup {
+    window: Option<usize>,
+    seconds: Option<Duration>,
+    ignore: usize,
+    seen: VecDeque<(usize, [u8; 32], Option<Duration>)>,
+}
+
+/// How many packets back --dedup-seconds looks at most.
+const DEDUP_SECONDS_LIMIT: usize = 1_000_000;
+
+impl Dedup {
+    fn new(opt: &CapEditOpt) -> Dedup {
+        let window = if opt.dedup {
+            Some(5)
+        } else {
+            opt.dedup_window.map(|n| n as usize)
+        };
+        Dedup {
+            window,
+            seconds: opt.dedup_seconds,
+            ignore: opt.dedup_ignore,
+            seen: VecDeque::new(),
+        }
+    }
+
+    /// True for a packet equal to one the window holds; otherwise the packet
+    /// is added to the window, as it will be written.
+    fn is_duplicate(&mut self, data: &[u8], time: Option<Duration>) -> bool {
+        if self.window.is_none() && self.seconds.is_none() {
+            return false;
+        }
+        let hashed = if data.len() > self.ignore {
+            &data[self.ignore..]
+        } else {
+            data
+        };
+        let digest: [u8; 32] = Sha256::digest(hashed).into();
+        let len = data.len();
+        let duplicate = match (self.window, self.seconds) {
+            (Some(_), _) => self.seen.iter().any(|(l, d, _)| *l == len && *d == digest),
+            (None, Some(span)) => self
+                .seen
+                .iter()
+                .rev()
+                .take_while(|(_, _, t)| match (time, t) {
+                    (Some(now), Some(then)) => now.saturating_sub(*then) <= span,
+                    _ => true,
+                })
+                .any(|(l, d, _)| *l == len && *d == digest),
+            (None, None) => false,
+        };
+        if !duplicate {
+            self.seen.push_back((len, digest, time));
+            let limit = self
+                .window
+                .map_or(DEDUP_SECONDS_LIMIT, |n| n.saturating_sub(1));
+            while self.seen.len() > limit {
+                self.seen.pop_front();
+            }
+        }
+        duplicate
     }
 }
 

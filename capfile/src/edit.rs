@@ -32,12 +32,20 @@ pub struct Packet {
     pub original: u32,
 }
 
-/// What to change in a packet. The default changes nothing.
+/// What to change in a packet. The default changes nothing. The chops come
+/// first, then the snaplen.
 #[derive(Debug, Clone, Default)]
 pub struct PacketEdit {
+    /// Remove `len` captured bytes starting `offset` bytes from the start:
+    /// `(offset, len)`.
+    pub chop_start: Option<(usize, usize)>,
+    /// Remove `len` captured bytes ending `offset` bytes before the end:
+    /// `(offset, len)`.
+    pub chop_end: Option<(usize, usize)>,
     /// Keep at most this many captured bytes.
     pub snaplen: Option<usize>,
-    /// Lower the original length by the bytes the snaplen removes.
+    /// Lower the original length by the bytes the chops and the snaplen
+    /// remove.
     pub adjust_original: bool,
     /// The packet's new time.
     pub time: Option<Duration>,
@@ -134,7 +142,8 @@ impl Tracker {
             View::PcapPacket(p) => self.rewrite_pcap(r, p, edit),
             View::Block(Block::EnhancedPacket(p)) => {
                 let captured = p.data.len();
-                let keep = edit.snaplen.map_or(captured, |s| s.min(captured));
+                let data = edited_data(&p.data, edit);
+                let keep = data.len();
                 if keep == captured && edit.time.is_none() {
                     return Ok(r.clone());
                 }
@@ -155,14 +164,14 @@ impl Tracker {
                 body.extend(put_u32(e, low));
                 body.extend(put_u32(e, keep as u32));
                 body.extend(put_u32(e, original));
-                body.extend_from_slice(&p.data[..keep]);
+                body.extend_from_slice(&data);
                 body.resize(20 + padded(keep), 0);
                 body.extend_from_slice(options);
 
                 let mut view = p.clone();
                 view.timestamp = edit.time.unwrap_or(p.timestamp);
                 view.original_len = original;
-                view.data = Cow::Owned(p.data[..keep].to_vec());
+                view.data = Cow::Owned(data);
                 Ok(Record {
                     offset: r.offset,
                     bytes: framed(e, ENHANCED_PACKET, &body),
@@ -190,7 +199,8 @@ impl Tracker {
             .pcap
             .ok_or_else(|| Error::Unencodable("a pcap packet before its file header".into()))?;
         let captured = p.data.len();
-        let keep = edit.snaplen.map_or(captured, |s| s.min(captured));
+        let data = edited_data(&p.data, edit);
+        let keep = data.len();
         if keep == captured && edit.time.is_none() {
             return Ok(r.clone());
         }
@@ -214,7 +224,7 @@ impl Tracker {
         bytes.extend(put_u32(e, ts_frac));
         bytes.extend(put_u32(e, keep as u32));
         bytes.extend(put_u32(e, original));
-        bytes.extend_from_slice(&p.data[..keep]);
+        bytes.extend_from_slice(&data);
         Ok(Record {
             offset: r.offset,
             bytes,
@@ -223,11 +233,70 @@ impl Tracker {
                 ts_frac,
                 incl_len: keep as u32,
                 orig_len: original,
-                data: Cow::Owned(p.data[..keep].to_vec()),
+                data: Cow::Owned(data),
             }),
             endianness: e,
         })
     }
+}
+
+impl Record {
+    /// A pcap file header or an interface description block with its link
+    /// type replaced. Only the field changes: in a pcapng interface it is 16
+    /// bits wide (draft-ietf-opsawg-pcapng section 4.2), in a pcap header 32.
+    pub fn with_link_type(&self, link_type: u32) -> Result<Record, Error> {
+        let e = self.endianness;
+        let mut out = self.clone();
+        match &mut out.view {
+            View::PcapHeader(h) => {
+                out.bytes[20..24].copy_from_slice(&put_u32(e, link_type));
+                h.datalink = link_type.into();
+            }
+            View::Block(Block::InterfaceDescription(i)) => {
+                let narrow = u16::try_from(link_type).map_err(|_| {
+                    Error::Unencodable(format!(
+                        "link type {link_type} is wider than a pcapng interface's 16 bits"
+                    ))
+                })?;
+                let field = match e {
+                    Endianness::Big => narrow.to_be_bytes(),
+                    Endianness::Little => narrow.to_le_bytes(),
+                };
+                out.bytes[8..10].copy_from_slice(&field);
+                i.linktype = link_type.into();
+            }
+            _ => {
+                return Err(Error::Unencodable(
+                    "only a pcap file header or an interface description has a link type".into(),
+                ))
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The packet's data after the chops and the snaplen.
+fn edited_data(data: &[u8], edit: &PacketEdit) -> Vec<u8> {
+    let len = data.len();
+    let mut keep = vec![true; len];
+    if let Some((offset, n)) = edit.chop_start {
+        let from = offset.min(len);
+        keep[from..from.saturating_add(n).min(len)].fill(false);
+    }
+    if let Some((offset, n)) = edit.chop_end {
+        let to = len.saturating_sub(offset);
+        keep[to.saturating_sub(n)..to].fill(false);
+    }
+    let mut out: Vec<u8> = data
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(b, _)| *b)
+        .collect();
+    if let Some(s) = edit.snaplen {
+        out.truncate(s);
+    }
+    out
 }
 
 impl Record {

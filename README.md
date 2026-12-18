@@ -320,6 +320,11 @@ mind cap edit in.pcapng out.pcapng --split-seconds 3600 # out_00000_<UTC time>.p
 | `--snaplen`, `--adjust-original` | keep at most that many captured bytes; lower the original length by what is cut |
 | `--time-shift` | add a signed number of seconds to every packet's time |
 | `--comment N:TEXT`, `--keep-comments` | set packet N's comment, or add it to the packet's comments (pcapng) |
+| `--dedup`, `--dedup-window`, `--dedup-seconds`, `--dedup-ignore` | drop a packet equal (captured length and bytes) to one of the 4 packets written before it, the N-1 before it, or those written within a number of seconds; leave leading bytes out of the comparison |
+| `--chop [OFFSET:]LEN` | remove bytes from the start (positive) or the end (negative), one of each at most, before `--snaplen` |
+| `--strict-order` | put packets in time order: an early packet gets the previous time plus the value; a negative value spaces every packet that far apart |
+| `--set-time N:TIME` | set packet N's time |
+| `--link-type` | write a LINKTYPE number or name in the headers; the packets are not changed |
 | `--split-packets`, `--split-seconds` | a new file every N packets, or every interval from the first packet |
 | `--compress` | `gzip`, `zstd` or `lz4` |
 

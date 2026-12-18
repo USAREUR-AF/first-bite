@@ -162,7 +162,7 @@ pub enum CapAction {
     /// packet comments, split the output, compress it. The output has the
     /// input's format, pcap or pcapng; packets keep their bytes and options
     /// unless an option here changes them.
-    Edit(CapEditOpt),
+    Edit(Box<CapEditOpt>),
 }
 
 #[derive(Args, Debug)]
@@ -200,8 +200,9 @@ pub struct CapEditOpt {
     #[arg(long, value_name = "BYTES")]
     pub snaplen: Option<usize>,
 
-    /// Lower each packet's original length by the bytes --snaplen removes.
-    #[arg(long, requires = "snaplen")]
+    /// Lower each packet's original length by the bytes --snaplen and
+    /// --chop remove.
+    #[arg(long)]
     pub adjust_original: bool,
 
     /// Add this many seconds, with an optional fraction and sign, to the
@@ -218,6 +219,50 @@ pub struct CapEditOpt {
     /// Add each --comment to the packet's comments instead of replacing them.
     #[arg(long, requires = "comment")]
     pub keep_comments: bool,
+
+    /// Drop a packet whose captured length and bytes equal one of the 4
+    /// packets written before it.
+    #[arg(long, conflicts_with_all = ["dedup_window", "dedup_seconds"])]
+    pub dedup: bool,
+
+    /// Drop a packet that equals one of the N-1 packets written before it.
+    #[arg(long, value_name = "N", conflicts_with = "dedup_seconds", value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
+    pub dedup_window: Option<u64>,
+
+    /// Drop a packet that equals a packet written no more than this many
+    /// seconds before it. Assumes the packets are in time order.
+    #[arg(long, value_name = "SECONDS", value_parser = crate::cap::time::parse_interval)]
+    pub dedup_seconds: Option<std::time::Duration>,
+
+    /// Leave this many leading bytes out of the duplicate comparison, unless
+    /// the packet is no longer than that.
+    #[arg(long, value_name = "BYTES", default_value_t = 0)]
+    pub dedup_ignore: usize,
+
+    /// Remove bytes from each packet: [OFFSET:]LEN. A positive LEN removes
+    /// LEN bytes from the start, OFFSET bytes in; a negative LEN removes
+    /// them from the end, -OFFSET bytes before it. Give at most one of each.
+    /// The chops come before --snaplen.
+    #[arg(long, value_name = "[OFFSET:]LEN", allow_hyphen_values = true, value_parser = crate::cap::time::parse_chop)]
+    pub chop: Vec<crate::cap::time::Chop>,
+
+    /// Put the packets in time order as they are written. 0 or more: a
+    /// packet earlier than the one before it gets that packet's time plus
+    /// this many seconds. Negative: every packet gets the time of the one
+    /// before it plus this many seconds, so -0 gives all the first's time.
+    #[arg(long, value_name = "SECONDS", allow_hyphen_values = true, value_parser = crate::cap::time::parse_shift)]
+    pub strict_order: Option<crate::cap::time::Shift>,
+
+    /// Set the time of packet N, counted from 1 in the input, written as
+    /// for --from. Repeat for more packets.
+    #[arg(long, value_name = "N:TIME", value_parser = crate::cap::time::parse_set_time)]
+    pub set_time: Vec<(u64, std::time::Duration)>,
+
+    /// Write this link type in the pcap header or every interface
+    /// description: a LINKTYPE number, or a name such as ETHERNET or RAW.
+    /// The packets themselves are not changed.
+    #[arg(long, value_name = "TYPE", value_parser = crate::cap::time::parse_link_type)]
+    pub link_type: Option<u32>,
 
     /// Start a new output file after this many packets.
     #[arg(long, value_name = "N", conflicts_with = "split_seconds", value_parser = clap::value_parser!(u64).range(1..))]
