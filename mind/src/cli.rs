@@ -307,7 +307,9 @@ pub enum CapAction {
     Import(CapImportOpt),
     /// List the files of a ring capture in order, with the time each covers:
     /// the slices of --pcap-dir, or the files dumpcap writes to a ring. Every
-    /// file is read to its end.
+    /// file is read to its end. One that cannot be read is reported, the
+    /// others are listed, and the exit status is 1: so it often is for the
+    /// file dumpcap is still writing.
     Files(CapFilesOpt),
 }
 

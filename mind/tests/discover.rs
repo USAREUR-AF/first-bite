@@ -363,7 +363,7 @@ fn addresses_are_named_from_files() {
     };
     let hosts = file(
         "hosts",
-        "# a comment\n192.0.2.9 collector alias # its name\n192.0.2.9 other\nnonsense\n198.51.100.77 unseen\n",
+        "\u{feff}192.0.2.200 marked\n192.0.2.9 collector alias # its name\n192.0.2.9 other\nnonsense\n198.51.100.77 unseen\n",
     );
     let ethers = file("ethers", "2:11:22:33:44:55 sensor-nic\n");
     let path = path.to_str().unwrap();
@@ -394,6 +394,11 @@ fn addresses_are_named_from_files() {
     let (ok, text) = discover(&[path]);
     assert!(ok && !text.contains("Names ("), "{text}");
     assert!(!discover(&[path, "--oui", &hosts]).0);
+    let oui = file(
+        "oui.csv",
+        "Registry,Assignment,Organization Name\nMA-L,00005E,Somebody\n",
+    );
+    assert!(discover(&[path, "--oui", &oui, "--oui", &oui]).0);
     assert!(!discover(&[path, "--hosts", "no-such-file"]).0);
     fs::remove_dir_all(&dir).unwrap();
     fs::remove_file(path).unwrap();

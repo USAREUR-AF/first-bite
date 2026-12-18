@@ -58,7 +58,7 @@ impl Names {
         }
         for path in registries {
             let path = path.as_ref();
-            let before = names.vendors.len();
+            let mut blocks = 0;
             for row in csv(&text(path)?) {
                 let [_, block, vendor, ..] = &row[..] else {
                     continue;
@@ -67,9 +67,10 @@ impl Names {
                 if hex && matches!(block.len(), 6 | 7 | 9) && !vendor.trim().is_empty() {
                     let vendor = vendor.split_whitespace().collect::<Vec<_>>().join(" ");
                     names.vendors.insert(block.to_ascii_uppercase(), vendor);
+                    blocks += 1;
                 }
             }
-            if names.vendors.len() == before {
+            if blocks == 0 {
                 return Err(format!(
                     "{}: no address blocks; it should be a CSV file of the IEEE, such as oui.csv",
                     path.display()
@@ -163,7 +164,9 @@ impl Names {
 
 fn text(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    // Some editors put a byte order mark first.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// Six groups of one or two hexadecimal digits, with : or - between them.
