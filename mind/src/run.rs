@@ -165,22 +165,28 @@ pub fn run(
 
 /// Logs capture loss: periodically at info, and at warn whenever the number of
 /// dropped frames has grown since the last report.
-struct LossReport {
+pub struct LossReport {
     interval: Option<Duration>,
     last: Instant,
     dropped_before: u64,
+    /// What each interface had received by the last report.
+    received_before: Vec<u64>,
 }
 
 impl LossReport {
-    fn new(interval: Option<Duration>) -> Self {
+    /// One report each `interval`; `None` for none but those asked for with
+    /// [`LossReport::report`].
+    pub fn new(interval: Option<Duration>) -> Self {
         LossReport {
             interval,
             last: Instant::now(),
             dropped_before: 0,
+            received_before: Vec::new(),
         }
     }
 
-    fn maybe_report(&mut self, source: &mut dyn FrameSource) {
+    /// Reports if the interval has passed since the last report.
+    pub fn maybe_report(&mut self, source: &mut dyn FrameSource) {
         if self
             .interval
             .is_some_and(|interval| self.last.elapsed() >= interval)
@@ -189,22 +195,18 @@ impl LossReport {
         }
     }
 
-    fn report(&mut self, source: &mut dyn FrameSource) {
+    pub fn report(&mut self, source: &mut dyn FrameSource) {
+        let elapsed = self.last.elapsed();
         self.last = Instant::now();
         let all = source.stats();
         if all.is_empty() {
             return;
         }
         let dropped: u64 = all.iter().map(CaptureStats::dropped).sum();
-        for stats in &all {
-            let line = format!(
-                "capture {}: {} seen by kernel, {} dropped by kernel, {} by interface, {} in queue",
-                stats.device,
-                stats.received,
-                stats.kernel_dropped,
-                stats.interface_dropped,
-                stats.queue_dropped
-            );
+        self.received_before.resize(all.len(), 0);
+        for (stats, before) in all.iter().zip(&mut self.received_before) {
+            let line = loss_line(stats, *before, elapsed);
+            *before = stats.received;
             if dropped > self.dropped_before {
                 warn!("{line}");
             } else {
@@ -212,5 +214,50 @@ impl LossReport {
             }
         }
         self.dropped_before = dropped;
+    }
+}
+
+/// `before` is what the interface had received `elapsed` ago.
+fn loss_line(stats: &CaptureStats, before: u64, elapsed: Duration) -> String {
+    let mut line = format!(
+        "capture {}: {} seen by kernel, {} dropped by kernel, {} by interface, {} in queue",
+        stats.device,
+        stats.received,
+        stats.kernel_dropped,
+        stats.interface_dropped,
+        stats.queue_dropped
+    );
+    // Over a shorter time a few frames would look like a high rate.
+    if elapsed >= Duration::from_millis(500) {
+        let rate = stats.received.saturating_sub(before) as f64 / elapsed.as_secs_f64();
+        line.push_str(&format!("; {rate:.0} frames per second"));
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rate_is_since_the_last_report() {
+        let stats = CaptureStats {
+            device: "tap0".into(),
+            received: 1_500,
+            kernel_dropped: 1,
+            interface_dropped: 2,
+            queue_dropped: 3,
+        };
+        let counts =
+            "capture tap0: 1500 seen by kernel, 1 dropped by kernel, 2 by interface, 3 in queue";
+        assert_eq!(
+            loss_line(&stats, 500, Duration::from_secs(2)),
+            format!("{counts}; 500 frames per second")
+        );
+        assert_eq!(
+            loss_line(&stats, 2_000, Duration::from_secs(1)),
+            format!("{counts}; 0 frames per second")
+        );
+        assert_eq!(loss_line(&stats, 0, Duration::from_millis(10)), counts);
     }
 }

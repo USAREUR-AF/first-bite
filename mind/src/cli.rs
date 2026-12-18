@@ -88,7 +88,17 @@ pub struct Opt {
     #[arg(long, value_name = "MIB", default_value_t = 32)]
     pub buffer_mb: u32,
 
-    /// Seconds between capture-loss reports in the log; 0 turns them off.
+    /// With several interfaces, the frames that may wait to be decoded. More
+    /// are dropped and counted as lost in the queue.
+    #[arg(long, value_name = "N", default_value_t = 65_536, value_parser = clap::value_parser!(u32).range(1..=16_777_216))]
+    pub queue_frames: u32,
+
+    /// The same limit in MiB of frame data.
+    #[arg(long, value_name = "MIB", default_value_t = 256, value_parser = clap::value_parser!(u32).range(1..=1_048_576))]
+    pub queue_mb: u32,
+
+    /// Seconds between the log lines that give each interface's frame rate
+    /// and losses; 0 turns them off.
     #[arg(long, value_name = "SECONDS", default_value_t = 60)]
     pub stats_interval: u64,
 

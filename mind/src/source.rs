@@ -97,6 +97,10 @@ pub struct CaptureOptions {
     pub snaplen: Option<u32>,
     /// The link type to capture with; `None` is the interface's own.
     pub link_type: Option<pcap::Linktype>,
+    /// Frames, and bytes of them, that may wait for the pipeline when several
+    /// interfaces are captured; more are dropped and counted.
+    pub queue_frames: usize,
+    pub queue_bytes: usize,
 }
 
 impl Default for CaptureOptions {
@@ -107,6 +111,8 @@ impl Default for CaptureOptions {
             buffer_bytes: 32 * 1024 * 1024,
             snaplen: None,
             link_type: None,
+            queue_frames: QUEUE_FRAMES,
+            queue_bytes: QUEUE_BYTES,
         }
     }
 }
@@ -290,11 +296,12 @@ impl FrameSource for LimitedSource {
     }
 }
 
-/// Frames waiting between the capture threads and the pipeline.
-const QUEUE_FRAMES: usize = 65_536;
-/// Bytes of frame data waiting between the capture threads and the pipeline.
+/// Frames that may wait between the capture threads and the pipeline, unless
+/// the options say otherwise.
+pub const QUEUE_FRAMES: usize = 65_536;
+/// Bytes of frame data that may wait there.
 /// The frame count alone would let a burst of 64 KiB frames hold 4 GiB.
-const QUEUE_BYTES: usize = 256 * 1024 * 1024;
+pub const QUEUE_BYTES: usize = 256 * 1024 * 1024;
 
 /// The bytes of frame data in the queue, kept under a fixed budget.
 #[derive(Debug)]
@@ -377,8 +384,8 @@ pub struct MultiCapture {
 impl MultiCapture {
     /// Open every device. Fails if any one of them cannot be opened.
     pub fn open(devices: &[String], options: &CaptureOptions) -> Result<Self, SourceError> {
-        let (sender, receiver) = sync_channel(QUEUE_FRAMES);
-        let budget = Arc::new(ByteBudget::new(QUEUE_BYTES));
+        let (sender, receiver) = sync_channel(options.queue_frames);
+        let budget = Arc::new(ByteBudget::new(options.queue_bytes));
         let mut stats = Vec::new();
         for (index, device) in devices.iter().enumerate() {
             let capture = LiveCapture::open(device, options)?;

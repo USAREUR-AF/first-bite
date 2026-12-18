@@ -89,10 +89,11 @@ address, never to a capture interface.
 ## Knowing whether frames were lost
 
 Every `--stats-interval` seconds (default 60) and at shutdown, `mind` logs one
-line per interface:
+line per interface, with `--tap-only` as well. The rate is what the kernel saw
+since the last line; `--stats-interval 1` shows it every second:
 
 ```text
-capture enp3s0: 1200344 seen by kernel, 0 dropped by kernel, 0 by interface, 0 in queue
+capture enp3s0: 1200344 seen by kernel, 0 dropped by kernel, 0 by interface, 0 in queue; 20005 frames per second
 ```
 
 <picture>
@@ -104,7 +105,7 @@ capture enp3s0: 1200344 seen by kernel, 0 dropped by kernel, 0 by interface, 0 i
 |---|---|---|
 | dropped by kernel | the capture buffer was full when a frame arrived | raise `--buffer-mb` (default 32 MiB per interface); add a `--filter` |
 | by interface | the network card or driver discarded frames | raise the receive ring (`ethtool -G`); check the cable and the tap |
-| in queue | with two or more interfaces, the pipeline was behind and the queue of 65,536 frames was full | a sink is blocking; check the subscriber log lines |
+| in queue | with two or more interfaces, the pipeline was behind and the queue of 65,536 frames or 256 MiB was full | a sink is blocking; check the subscriber log lines. For short bursts raise `--queue-frames` and `--queue-mb` |
 
 The line is logged at `warn` whenever the total has grown since the previous
 report, at `info` otherwise.
