@@ -91,7 +91,8 @@ after another with `--append`; `mind cap reorder <infile> <outfile>` puts one
 file's packets in time order. The code is
 [`src/cap/merge.rs`](src/cap/merge.rs); the merging is in
 [`capfile`](../capfile). `mind cap import <infile> <outfile>` writes a capture
-file from a hex dump; the code is [`src/cap/import.rs`](src/cap/import.rs).
+file from a hex dump, with dummy protocol headers if asked; the code is
+[`src/cap/import.rs`](src/cap/import.rs).
 
 ## Frame sources
 
@@ -109,6 +110,7 @@ file from a hex dump; the code is [`src/cap/import.rs`](src/cap/import.rs).
 | [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |
 | [`src/cap/merge.rs`](src/cap/merge.rs) | `mind cap merge` and `mind cap reorder` |
 | [`src/cap/import.rs`](src/cap/import.rs), [`hexdump.rs`](src/cap/hexdump.rs), [`time_format.rs`](src/cap/time_format.rs) | `mind cap import`: a capture file from a hex dump |
+| [`src/cap/headers.rs`](src/cap/headers.rs) | the dummy Ethernet, IP, UDP, TCP and SCTP headers of `mind cap import` |
 | [`src/cap/output.rs`](src/cap/output.rs) | the file these commands write |
 | [`src/cap/time.rs`](src/cap/time.rs) | times on the `mind cap` command line, and in UTC |
 | [`src/cli.rs`](src/cli.rs) | command-line options |

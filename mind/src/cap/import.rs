@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use capfile::pcap_file::pcap::PcapTsResolution;
 use capfile::{NewCapture, Record, ToPcap};
 
+use super::headers::Headers;
 use super::hexdump::{Found, HexDump, HexPacket, Offsets, Rules};
 use super::output::{close, compression, create, write_error, Out};
 use super::time_format::TimeFormat;
@@ -48,6 +49,7 @@ pub fn run(opt: &CapImportOpt) -> Result<(), String> {
     let mut found = Vec::new();
     let mut line = Vec::new();
     let mut broken = 0;
+    let mut packets = 0u64;
     loop {
         line.clear();
         let got = input
@@ -61,7 +63,14 @@ pub fn run(opt: &CapImportOpt) -> Result<(), String> {
         }
         for f in found.drain(..) {
             match f {
-                Found::Packet(p) => output.packet(p)?,
+                Found::Packet(p) => {
+                    packets += 1;
+                    let len = p.data.len();
+                    if !output.packet(p)? {
+                        eprintln!("mind cap import: {name}: packet {packets}: its {len} bytes do not fit in one packet with the headers asked for; it is left out, and -m cuts such a packet into shorter ones");
+                        broken += 1;
+                    }
+                }
                 Found::Broken {
                     line,
                     offset,
@@ -97,6 +106,7 @@ struct Output<'a> {
     opt: &'a CapImportOpt,
     out: Out,
     new: NewCapture,
+    headers: Option<Headers>,
     to_pcap: Option<ToPcap>,
     /// The time of the next packet that gives none.
     next_time: Duration,
@@ -106,14 +116,16 @@ struct Output<'a> {
 impl<'a> Output<'a> {
     fn new(opt: &'a CapImportOpt, now: Duration) -> Result<Self, String> {
         let failed = |e| write_error(&opt.output, e);
-        let (new, head) =
-            NewCapture::new(opt.link_type, opt.max_packet, opt.interface_name.as_deref())
-                .map_err(failed)?;
+        let headers = Headers::new(&opt.headers, opt.link_type)?;
+        let snaplen = opt.max_packet + headers.as_ref().map_or(0, Headers::longest);
+        let (new, head) = NewCapture::new(opt.link_type, snaplen, opt.interface_name.as_deref())
+            .map_err(failed)?;
         let inputs = std::slice::from_ref(&opt.input);
         let mut output = Output {
             opt,
             out: create(&opt.output, inputs, compression(opt.compress))?,
             new,
+            headers,
             to_pcap: match opt.format {
                 CaptureFormat::Pcapng => None,
                 CaptureFormat::Pcap => Some(ToPcap::new(PcapTsResolution::MicroSecond)),
@@ -129,8 +141,15 @@ impl<'a> Output<'a> {
     }
 
     /// A packet without a time is one microsecond after the one before it;
-    /// the first is at the current time.
-    fn packet(&mut self, p: HexPacket) -> Result<(), String> {
+    /// the first is at the current time. False if the packet is too long for
+    /// the headers and was not written.
+    fn packet(&mut self, mut p: HexPacket) -> Result<bool, String> {
+        if let Some(headers) = &mut self.headers {
+            match headers.wrap(&p.data, p.direction) {
+                Some(data) => p.data = data,
+                None => return Ok(false),
+            }
+        }
         self.untimed += u64::from(p.time.is_none());
         let time = p.time.unwrap_or(self.next_time);
         self.next_time = time + Duration::from_micros(1);
@@ -138,7 +157,8 @@ impl<'a> Output<'a> {
             .new
             .packet(time, &p.data, p.direction)
             .map_err(|e| write_error(&self.opt.output, e))?;
-        self.write(&record)
+        self.write(&record)?;
+        Ok(true)
     }
 
     fn write(&mut self, r: &Record) -> Result<(), String> {

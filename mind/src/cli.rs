@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 /// Capture packets, decode them against a dictionary, publish the records.
@@ -225,7 +226,8 @@ pub struct CapImportOpt {
     #[arg(short, long, value_name = "TYPE", default_value = "1", value_parser = crate::cap::time::parse_link_type)]
     pub link_type: u32,
 
-    /// Cut a longer packet into packets of this many bytes.
+    /// Cut a longer packet into packets of this many bytes, dummy headers
+    /// not counted.
     #[arg(short, long, value_name = "BYTES", default_value_t = 262_144, value_parser = clap::value_parser!(u32).range(1..=16_000_000))]
     pub max_packet: u32,
 
@@ -240,6 +242,54 @@ pub struct CapImportOpt {
     /// Compress the output.
     #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
     pub compress: CompressKind,
+
+    #[command(flatten)]
+    pub headers: HeaderOpt,
+}
+
+// A doc comment here would replace the help text of the command that
+// flattens these options.
+#[derive(Args, Debug, Default)]
+#[command(next_help_heading = "Dummy headers")]
+pub struct HeaderOpt {
+    /// Put an Ethernet header with this EtherType, in hex, before each packet.
+    #[arg(short, long, value_name = "HEX", group = "header", value_parser = crate::cap::headers::parse_ethertype)]
+    pub ethertype: Option<u16>,
+
+    /// Put an IP header with this protocol number before each packet. IP
+    /// headers need the link type ETHERNET, which gets an Ethernet header
+    /// too, RAW, IPV4 or IPV6. An inbound packet has source and destination
+    /// exchanged.
+    #[arg(short, long, value_name = "NUMBER", groups = ["header", "in-ip"])]
+    pub ip_protocol: Option<u8>,
+
+    /// Put UDP and IP headers before each packet.
+    #[arg(short, long, value_name = "SRCPORT,DSTPORT", groups = ["header", "in-ip"], value_parser = crate::cap::headers::parse_pair::<u16>)]
+    pub udp: Option<(u16, u16)>,
+
+    /// Put TCP and IP headers before each packet. Each direction's sequence
+    /// numbers start at 0.
+    #[arg(short = 'T', long, value_name = "SRCPORT,DSTPORT", groups = ["header", "in-ip"], value_parser = crate::cap::headers::parse_pair::<u16>)]
+    pub tcp: Option<(u16, u16)>,
+
+    /// Put SCTP and IP headers before each packet, which holds SCTP chunks.
+    #[arg(short, long, value_name = "SRCPORT,DSTPORT,TAG", groups = ["header", "in-ip"], value_parser = crate::cap::headers::parse_ports_and_number)]
+    pub sctp: Option<(u16, u16, u32)>,
+
+    /// Put an SCTP DATA chunk header with this payload protocol identifier,
+    /// and SCTP and IP headers, before each packet.
+    #[arg(short = 'S', long, value_name = "SRCPORT,DSTPORT,PPI", groups = ["header", "in-ip"], value_parser = crate::cap::headers::parse_ports_and_number)]
+    pub sctp_data: Option<(u16, u16, u32)>,
+
+    /// The addresses of the IP headers, which are then IPv4. Without this or
+    /// --ipv6 they are 192.0.2.1 and 192.0.2.2, or 2001:db8::1 and
+    /// 2001:db8::2 with the link type IPV6.
+    #[arg(short = '4', long, value_name = "SRC,DST", requires = "in-ip", conflicts_with = "ipv6", value_parser = crate::cap::headers::parse_pair::<Ipv4Addr>)]
+    pub ipv4: Option<(Ipv4Addr, Ipv4Addr)>,
+
+    /// The addresses of the IP headers, which are then IPv6.
+    #[arg(short = '6', long, value_name = "SRC,DST", requires = "in-ip", value_parser = crate::cap::headers::parse_pair::<Ipv6Addr>)]
+    pub ipv6: Option<(Ipv6Addr, Ipv6Addr)>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
