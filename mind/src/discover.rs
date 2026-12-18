@@ -11,6 +11,7 @@
 //! their message types counted.
 
 use crate::decap;
+use crate::names::{Named, Names};
 use crate::source::{accepts_promiscuous, Frame, FrameSource, LinkType, SourceError};
 use bite::Dictionary;
 use etherparse::{NetSlice, TransportSlice};
@@ -187,6 +188,9 @@ pub struct Report {
     pub other_ethertypes: BTreeMap<String, u64>,
     /// IP protocol number to frames, for IPv4 that is neither UDP nor TCP.
     pub other_ip_protocols: BTreeMap<u8, u64>,
+    /// The addresses that the files given have a name or a vendor for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<Named>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -439,6 +443,7 @@ impl<'d> Survey<'d> {
             flows,
             other_ethertypes: self.other_ethertypes,
             other_ip_protocols: self.other_ip_protocols,
+            names: Vec::new(),
         }
     }
 }
@@ -484,6 +489,12 @@ pub fn run(opt: &crate::cli::DiscoverOpt) -> std::process::ExitCode {
         },
         None => None,
     };
+    let names = match Names::read(&opt.hosts, &opt.ethers, &opt.oui, |line| {
+        eprintln!("mind discover: {line}");
+    }) {
+        Ok(names) => names,
+        Err(e) => return fail(e),
+    };
     let (mut source, limit): (Box<dyn FrameSource>, Option<Duration>) =
         match (&opt.pcap, &opt.iface) {
             (Some(path), _) => match FileCapture::open(path, opt.filter.as_deref()) {
@@ -513,10 +524,11 @@ pub fn run(opt: &crate::cli::DiscoverOpt) -> std::process::ExitCode {
             eprintln!("mind discover: any sees only what the host's interfaces accept");
         }
     }
-    let report = match survey(source.as_mut(), dictionary.as_ref(), limit) {
+    let mut report = match survey(source.as_mut(), dictionary.as_ref(), limit) {
         Ok(report) => report,
         Err(e) => return fail(e.to_string()),
     };
+    report.names = names.of(&report);
     if opt.json {
         match serde_json::to_string_pretty(&report) {
             Ok(text) => println!("{text}"),
@@ -544,6 +556,21 @@ pub fn render(report: &Report) -> String {
             talker.packets,
             talker.bytes
         ));
+    }
+    if !report.names.is_empty() {
+        out.push_str("\nNames (address, name, vendor)\n");
+        for named in &report.names {
+            let text = |t: &Option<String>| match t {
+                Some(t) => t.chars().filter(|c| !c.is_control()).collect(),
+                None => "-".to_string(),
+            };
+            out.push_str(&format!(
+                "  {:<17} {:<24} {}\n",
+                named.address,
+                text(&named.name),
+                text(&named.vendor)
+            ));
+        }
     }
     if !report.arp.is_empty() {
         out.push_str("\nARP (sender, sender MAC, asks for, count)\n");
