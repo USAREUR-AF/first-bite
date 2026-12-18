@@ -33,6 +33,9 @@ pub const PCAP_CONTENT_TYPE: &str = "application/vnd.tcpdump.pcap";
 /// The snapshot length of each interface: frames are written whole.
 const SNAPLEN: u32 = 262_144;
 const PART: &str = ".part";
+/// How long after it was captured a frame may reach the slices: it waits in
+/// the kernel's buffer, and in the queue when there are several interfaces.
+const LATE_FRAMES: Duration = Duration::from_secs(1);
 
 /// How slices are cut and how many are kept.
 #[derive(Debug, Clone)]
@@ -315,7 +318,17 @@ impl SliceWriter {
 
     /// Close the slice if it has covered its time by `now`, so a quiet link
     /// still yields finished slices.
+    ///
+    /// An aligned slice is given [`LATE_FRAMES`] more: a frame from before
+    /// the boundary can still be on its way, and would open a slice of its
+    /// own for the time that is over. The first frame after the boundary
+    /// closes the slice at once.
     pub fn tick(&mut self, now: SystemTime) -> io::Result<()> {
+        let now = if self.options.aligned {
+            now.checked_sub(LATE_FRAMES).unwrap_or(UNIX_EPOCH)
+        } else {
+            now
+        };
         let due = |open: &OpenSlice| self.options.covered(open.started, now);
         if self.current.as_ref().is_some_and(due) {
             self.finish()?;
