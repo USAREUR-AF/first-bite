@@ -24,7 +24,7 @@ or a file.
 | [`bite-wasm`](../bite-wasm) | WebAssembly module | the `bite` library for browsers: a dictionary from files in memory, decoding, JSON Schema and vectors, called from JavaScript |
 | [`mind`](../mind) | binary `mind` | reads frames from a source, finds the transport payload, asks `bite` to decode it, publishes the record; `mind cap info` reports on capture files and `mind cap edit` copies them with changes |
 | [`flow`](../flow) | library | ZeroMQ publishers, and subscribers that forward records to sinks or through transforms |
-| [`capfile`](../capfile) | library | reads pcap and pcapng files record by record, each record's length checked against a limit before it is read, and copies them byte for byte; reads and replaces block comments, reads packet process ids, and reads and writes name resolution blocks; reads and writes files compressed with gzip, Zstandard or LZ4; sums a file's facts for `mind cap info`; numbers, cuts and retimes packets for `mind cap edit`. |
+| [`capfile`](../capfile) | library | reads pcap and pcapng files record by record, each record's length checked against a limit before it is read, and copies them byte for byte; reads and replaces block comments, reads packet process ids, and reads and writes name resolution blocks; reads and writes files compressed with gzip, Zstandard or LZ4; sums a file's facts for `mind cap info`; numbers, cuts and retimes packets, and converts records between pcap and pcapng, for `mind cap edit`. |
 | [`cotify`](../cotify) | library | builds Cursor-on-Target XML from a decoded record and a field mapping |
 | [`datamodels`](../datamodels) | library | the record type that crosses crate boundaries |
 | [`logger`](../logger) | library | log line format |

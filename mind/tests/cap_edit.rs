@@ -505,3 +505,152 @@ fn the_link_type_is_replaced_by_number_or_name() {
     assert_eq!(code, Some(2));
     assert!(err.contains("LINKTYPE"), "{err}");
 }
+
+/// A little-endian pcap file of Ethernet packets: (seconds, fraction, data).
+fn pcap(nano: bool, packets: &[(u64, u32, &[u8])]) -> Vec<u8> {
+    let mut v = Vec::new();
+    le32(&mut v, if nano { 0xA1B2_3C4D } else { 0xA1B2_C3D4 });
+    le16(&mut v, 2);
+    le16(&mut v, 4);
+    le32(&mut v, 0);
+    le32(&mut v, 0);
+    le32(&mut v, 65535);
+    le32(&mut v, 1);
+    for (seconds, frac, data) in packets {
+        le32(&mut v, *seconds as u32);
+        le32(&mut v, *frac);
+        le32(&mut v, data.len() as u32);
+        le32(&mut v, data.len() as u32);
+        v.extend_from_slice(data);
+    }
+    v
+}
+
+#[test]
+fn format_pcap_writes_the_chosen_packets_of_a_pcapng_file() {
+    let d = Dir::new("to-pcap");
+    let (file, _) = five();
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcap");
+    edit(&[&input, &out, "--keep", "2-3", "--format", "pcap"]);
+    let expected = [(START + 1, 0, &[2u8; 40][..]), (START + 2, 0, &[3u8; 40])];
+    assert_eq!(fs::read(&out).unwrap(), pcap(false, &expected));
+
+    edit(&[
+        &input,
+        &out,
+        "--keep",
+        "2",
+        "--time-shift",
+        "0.000000001",
+        "--format",
+        "pcap-nano",
+    ]);
+    // The input interface counts microseconds, and the shift is applied to
+    // the packet before it is converted.
+    assert_eq!(
+        fs::read(&out).unwrap(),
+        pcap(true, &[(START + 1, 1, &[2u8; 40])])
+    );
+}
+
+#[test]
+fn format_pcapng_gives_a_pcap_file_comments() {
+    let d = Dir::new("to-pcapng");
+    let packets = [(START, 0, &[1u8; 40][..]), (START + 1, 0, &[2u8; 40])];
+    let input = d.file("in.pcap", &pcap(false, &packets));
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--format", "pcapng", "--comment", "2:new"]);
+    let expected = [shb(), idb(), epb(0, 1, None), epb(1, 2, Some(b"new"))].concat();
+    assert_eq!(fs::read(&out).unwrap(), expected);
+}
+
+#[test]
+fn format_of_the_input_copies_it_byte_for_byte() {
+    let d = Dir::new("same-format");
+    let (ng, _) = five();
+    let nano = pcap(true, &[(START, 999_999_999, b"abc")]);
+    for (bytes, format) in [(&ng, "pcapng"), (&nano, "pcap-nano")] {
+        let input = d.file("in", bytes);
+        let out = d.path("out");
+        edit(&[&input, &out, "--format", format]);
+        assert_eq!(&fs::read(&out).unwrap(), bytes, "{format}");
+    }
+}
+
+#[test]
+fn format_pcap_gives_every_split_file_a_header() {
+    let d = Dir::new("split-pcap");
+    let (file, _) = five();
+    let input = d.file("in.pcapng", &file);
+    edit(&[
+        &input,
+        &d.path("out.pcap"),
+        "--format",
+        "pcap",
+        "--split-packets",
+        "4",
+    ]);
+    let packets: Vec<[u8; 40]> = (1..=5).map(|i| [i; 40]).collect();
+    let packets: Vec<(u64, u32, &[u8])> = (START..)
+        .zip(&packets)
+        .map(|(s, p)| (s, 0, &p[..]))
+        .collect();
+    for (name, held) in [
+        ("out_00000_20260304120000.pcap", &packets[..4]),
+        ("out_00001_20260304120004.pcap", &packets[4..]),
+    ] {
+        assert_eq!(fs::read(d.path(name)).unwrap(), pcap(false, held), "{name}");
+    }
+}
+
+#[test]
+fn format_pcap_without_packets_writes_a_header_with_the_new_link_type() {
+    let d = Dir::new("empty-pcap");
+    let (file, _) = five();
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcap");
+    edit(&[
+        &input,
+        &out,
+        "1-5",
+        "--format",
+        "pcap",
+        "--link-type",
+        "101",
+    ]);
+    let mut expected = pcap(false, &[]);
+    expected[20] = 101;
+    assert_eq!(fs::read(&out).unwrap(), expected);
+}
+
+#[test]
+fn format_pcap_refuses_comments_and_names_the_packet_it_cannot_hold() {
+    let d = Dir::new("pcap-refusals");
+    let (mut file, _) = five();
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcap");
+    let (code, _, err) = mind(&[
+        "cap",
+        "edit",
+        &input,
+        &out,
+        "--format",
+        "pcap",
+        "--comment",
+        "1:x",
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("holds no comments"), "{err}");
+
+    let mut simple = Vec::new();
+    le32(&mut simple, 4);
+    simple.extend_from_slice(b"abcd");
+    file.extend(block(3, &simple));
+    let input = d.file("simple.pcapng", &file);
+    let (code, _, err) = mind(&["cap", "edit", &input, &out, "--format", "pcap"]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("packet 6") && err.contains("no time"), "{err}");
+    // A packet that is not written does not matter.
+    edit(&[&input, &out, "6", "--format", "pcap"]);
+}

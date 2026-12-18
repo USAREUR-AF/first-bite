@@ -240,7 +240,6 @@ impl Tracker {
     }
 }
 
-/// The packet's data after the chops and the snaplen.
 impl Record {
     /// A pcap file header or an interface description block with its link
     /// type replaced. Only the field changes: in a pcapng interface it is 16
@@ -259,11 +258,7 @@ impl Record {
                         "link type {link_type} is wider than a pcapng interface's 16 bits"
                     ))
                 })?;
-                let field = match e {
-                    Endianness::Big => narrow.to_be_bytes(),
-                    Endianness::Little => narrow.to_le_bytes(),
-                };
-                out.bytes[8..10].copy_from_slice(&field);
+                out.bytes[8..10].copy_from_slice(&put_u16(e, narrow));
                 i.linktype = link_type.into();
             }
             _ => {
@@ -276,6 +271,7 @@ impl Record {
     }
 }
 
+/// The packet's data after the chops and the snaplen.
 fn edited_data(data: &[u8], edit: &PacketEdit) -> Vec<u8> {
     let len = data.len();
     let mut keep = vec![true; len];
@@ -307,7 +303,7 @@ fn adjusted(original: u32, captured: usize, keep: usize, adjust: bool) -> u32 {
     }
 }
 
-fn framed(e: Endianness, block_type: u32, body: &[u8]) -> Vec<u8> {
+pub(crate) fn framed(e: Endianness, block_type: u32, body: &[u8]) -> Vec<u8> {
     let len = (body.len() + 12) as u32;
     let mut v = Vec::with_capacity(len as usize);
     v.extend(put_u32(e, block_type));
@@ -317,11 +313,18 @@ fn framed(e: Endianness, block_type: u32, body: &[u8]) -> Vec<u8> {
     v
 }
 
-fn padded(len: usize) -> usize {
+pub(crate) fn padded(len: usize) -> usize {
     len.saturating_add(3) & !3
 }
 
-fn put_u32(e: Endianness, x: u32) -> [u8; 4] {
+pub(crate) fn put_u32(e: Endianness, x: u32) -> [u8; 4] {
+    match e {
+        Endianness::Big => x.to_be_bytes(),
+        Endianness::Little => x.to_le_bytes(),
+    }
+}
+
+pub(crate) fn put_u16(e: Endianness, x: u16) -> [u8; 2] {
     match e {
         Endianness::Big => x.to_be_bytes(),
         Endianness::Little => x.to_le_bytes(),

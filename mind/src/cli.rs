@@ -160,8 +160,8 @@ pub enum CapAction {
     /// Copy a capture file, changing it on the way: drop or keep packets by
     /// number or time, cut packets to a snaplen, shift their times, set
     /// packet comments, split the output, compress it. The output has the
-    /// input's format, pcap or pcapng; packets keep their bytes and options
-    /// unless an option here changes them.
+    /// input's format, pcap or pcapng, unless --format names another; packets
+    /// keep their bytes and options unless an option here changes them.
     Edit(Box<CapEditOpt>),
 }
 
@@ -273,9 +273,25 @@ pub struct CapEditOpt {
     #[arg(long, value_name = "SECONDS", value_parser = crate::cap::time::parse_interval)]
     pub split_seconds: Option<std::time::Duration>,
 
+    /// Write this format instead of the input's. A pcap file holds one link
+    /// type and no comments, names or other options: what it cannot hold is
+    /// left out, and a packet without a time or of a second link type is an
+    /// error.
+    #[arg(long, value_name = "FORMAT", value_enum)]
+    pub format: Option<CaptureFormat>,
+
     /// Compress the output.
     #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
     pub compress: CompressKind,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureFormat {
+    /// pcap with times in microseconds; finer times are cut.
+    Pcap,
+    /// pcap with times in nanoseconds; finer times are cut.
+    PcapNano,
+    Pcapng,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]

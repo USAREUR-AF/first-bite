@@ -8,14 +8,16 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use capfile::pcap_file::pcap::PcapTsResolution;
 use capfile::pcap_file::pcapng::Block;
 use capfile::{
-    CompressedWriter, Compression, Format, PacketEdit, Reader, Record, Tracker, View, Writer,
+    CompressedWriter, Compression, Format, PacketEdit, Reader, Record, ToPcap, ToPcapNg, Tracker,
+    View, Writer,
 };
 use sha2::{Digest, Sha256};
 
 use super::time::utc_compact;
-use crate::cli::{CapEditOpt, CompressKind};
+use crate::cli::{CapEditOpt, CaptureFormat, CompressKind};
 
 type Out = Writer<CompressedWriter<BufWriter<File>>>;
 
@@ -23,10 +25,15 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
     let input = File::open(&opt.input).map_err(|e| format!("{}: {e}", opt.input.display()))?;
     let reader =
         Reader::open(BufReader::new(input)).map_err(|e| format!("{}: {e}", opt.input.display()))?;
-    if !opt.comment.is_empty() && reader.format() == Format::Pcap {
+    let writes_pcap = match opt.format {
+        None => reader.format() == Format::Pcap,
+        Some(CaptureFormat::Pcap | CaptureFormat::PcapNano) => true,
+        Some(CaptureFormat::Pcapng) => false,
+    };
+    if !opt.comment.is_empty() && writes_pcap {
         return Err(format!(
-            "{}: a pcap file holds no comments; --comment needs a pcapng file",
-            opt.input.display()
+            "{}: a pcap file holds no comments; --comment needs pcapng, the input's format or --format pcapng",
+            opt.output.display()
         ));
     }
     // For a packet named twice, the last comment or time counts.
@@ -39,7 +46,20 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
 
     let mut tracker = Tracker::default();
     let mut out = Output::new(opt);
-    for record in reader {
+    // To pcapng on the way in, so every edit works on pcapng records; to pcap
+    // on the way out, so only the packets written have to fit.
+    let mut to_pcapng = (opt.format == Some(CaptureFormat::Pcapng)).then(ToPcapNg::default);
+    let records = reader.flat_map(|record| {
+        let converted = match (record, &mut to_pcapng) {
+            (Ok(r), Some(convert)) => convert.add(&r),
+            (record, _) => record.map(|r| vec![r]),
+        };
+        match converted {
+            Ok(records) => records.into_iter().map(Ok).collect(),
+            Err(e) => vec![Err(e)],
+        }
+    });
+    for record in records {
         let record = record.map_err(|e| format!("{}: {e}", opt.input.display()))?;
         let Some(packet) = tracker.add(&record) else {
             out.other(record, &tracker)?;
@@ -111,7 +131,7 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
                 .with_comments(&refs)
                 .map_err(|e| format!("packet {}: {e}", packet.number))?;
         }
-        out.packet(&record, time, &tracker)?;
+        out.packet(&record, packet.number, time, &tracker)?;
     }
     out.finish()
 }
@@ -130,6 +150,7 @@ struct Output {
     /// file is open; they go into the next file after its headers.
     pending: Vec<Record>,
     link_type: Option<u32>,
+    to_pcap: Option<ToPcap>,
 }
 
 impl Output {
@@ -150,6 +171,11 @@ impl Output {
             interval_start: None,
             pending: Vec::new(),
             link_type: opt.link_type,
+            to_pcap: match opt.format {
+                Some(CaptureFormat::Pcap) => Some(ToPcap::new(PcapTsResolution::MicroSecond)),
+                Some(CaptureFormat::PcapNano) => Some(ToPcap::new(PcapTsResolution::NanoSecond)),
+                Some(CaptureFormat::Pcapng) | None => None,
+            },
         }
     }
 
@@ -175,6 +201,14 @@ impl Output {
             self.open(&path)?;
         }
         let record = self.relink(&record)?;
+        if let Some(convert) = &mut self.to_pcap {
+            // The header comes with the first packet; pcap holds no other
+            // block.
+            convert
+                .add(&record)
+                .map_err(|e| write_error(&self.base, e))?;
+            return Ok(());
+        }
         match &mut self.writer {
             Some(w) => w.write(&record).map_err(|e| write_error(&self.base, e)),
             None => {
@@ -193,6 +227,7 @@ impl Output {
     fn packet(
         &mut self,
         record: &Record,
+        number: u64,
         time: Option<Duration>,
         tracker: &Tracker,
     ) -> Result<(), String> {
@@ -214,7 +249,17 @@ impl Output {
             .writer
             .as_mut()
             .expect("a file is open before a packet");
-        w.write(record).map_err(|e| write_error(&self.base, e))?;
+        match &mut self.to_pcap {
+            Some(convert) => {
+                let records = convert
+                    .add(record)
+                    .map_err(|e| format!("packet {number}: {e}"))?;
+                for r in &records {
+                    w.write(r).map_err(|e| write_error(&self.base, e))?;
+                }
+            }
+            None => w.write(record).map_err(|e| write_error(&self.base, e))?,
+        }
         self.in_file += 1;
         Ok(())
     }
@@ -242,6 +287,10 @@ impl Output {
             .map(|h| self.relink(h))
             .collect::<Result<Vec<_>, _>>()?;
         self.open(&path)?;
+        if let Some(convert) = &mut self.to_pcap {
+            convert.restart();
+            return Ok(());
+        }
         let w = self.writer.as_mut().expect("just opened");
         for h in &headers {
             w.write(h).map_err(|e| write_error(&path, e))?;
@@ -274,6 +323,12 @@ impl Output {
     }
 
     fn finish(mut self) -> Result<(), String> {
+        // A pcap file that got no packet still needs its header.
+        if let (Some(convert), Some(w)) = (&mut self.to_pcap, &mut self.writer) {
+            if let Some(header) = convert.header().map_err(|e| write_error(&self.base, e))? {
+                w.write(&header).map_err(|e| write_error(&self.base, e))?;
+            }
+        }
         self.close()
     }
 }

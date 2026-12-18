@@ -82,7 +82,8 @@ drop duplicates (`--dedup`, `--dedup-window`, `--dedup-seconds`,
 `--dedup-ignore`); remove bytes (`--chop`); replace the link type
 (`--link-type`); set packet comments (`--comment N:TEXT`,
 `--keep-comments`); split the output (`--split-packets`,
-`--split-seconds`); compress it (`--compress`). The code is
+`--split-seconds`); convert between pcap and pcapng (`--format`); compress
+it (`--compress`). The code is
 [`src/cap/edit.rs`](src/cap/edit.rs).
 
 ## Frame sources
