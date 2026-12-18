@@ -352,6 +352,30 @@ The output of `merge` is one pcapng section, so the files must have one byte
 order, and their own section comments are not copied. `merge` takes each file
 to be in time order. `reorder` holds the file in memory.
 
+`mind cap import` writes a capture file from a hex dump, as the text2pcap
+manual page describes it. Each line is an offset and bytes, and offset zero
+starts a packet.
+
+```bash
+od -Ax -tx1 -v frame.bin | mind cap import - out.pcapng
+mind cap import dump.txt out.pcapng -D -t ISO           # "I 2026-03-04T12:00:00Z" before a packet
+mind cap import dump.txt out.pcap --format pcap -l RAW -a
+```
+
+| Option of `import` | Does |
+|---|---|
+| `-o`, `--offsets` | the offsets' radix: `hex` (default), `oct`, `dec`, or `none` for bytes alone |
+| `-t`, `--time-format` | read a time from the text before each packet: `ISO` or a format such as `%H:%M:%S.%f` |
+| `-D`, `--direction` | read `I` or `O`, inbound or outbound, from the text before each packet |
+| `-a`, `--ascii` | leave out the line's ASCII text even where it looks like hex |
+| `--little-endian` | byte groups such as `2143` are little-endian |
+| `-l`, `-m`, `-N` | the link type, the longest packet, and the interface's name |
+| `--format`, `--compress` | as for `mind cap merge` |
+
+A packet with a wrong offset is reported and left out, and the exit status is
+then 1. Dummy Ethernet, IP, UDP, TCP and SCTP headers and the regular
+expression mode of text2pcap are not built.
+
 ## Write a dictionary
 
 Start from [`dictionaries/weather-station`](dictionaries/weather-station) and
