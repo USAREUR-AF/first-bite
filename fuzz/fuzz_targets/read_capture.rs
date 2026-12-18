@@ -6,8 +6,8 @@
 //! record's comments, processes and name records are read; a record that
 //! takes a new comment reads it back, and name records that encode again
 //! read back the same. Every packet goes through a `capfile::Tracker`: an
-//! edit that changes nothing gives back its bytes, and a cut to 3 bytes
-//! leaves no more than 3.
+//! edit that changes nothing gives back its bytes, and chops and a cut to
+//! 3 bytes leave no more than 3.
 #![no_main]
 
 use capfile::{Limits, PacketEdit, Reader, Record, Tracker, View, Writer};
@@ -35,7 +35,13 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(same) = tracker.rewrite(&record, &PacketEdit::default()) {
                 assert_eq!(same.bytes(), record.bytes());
             }
-            let cut = PacketEdit { snaplen: Some(3), adjust_original: true, time: None };
+            let cut = PacketEdit {
+                chop_start: Some((1, 2)),
+                chop_end: Some((0, 1)),
+                snaplen: Some(3),
+                adjust_original: true,
+                time: None,
+            };
             if let Ok(cut) = tracker.rewrite(&record, &cut) {
                 let captured = match cut.view() {
                     View::PcapPacket(p) => p.data.len(),

@@ -77,8 +77,11 @@ is [`src/cap.rs`](src/cap.rs).
 `mind cap edit <infile> <outfile> [packets]` copies a capture file with
 changes: drop the listed packets or, with `--keep`, write only them; keep a
 time window (`--from`, `--before`); cut packets (`--snaplen`,
-`--adjust-original`); shift times (`--time-shift`); set packet comments
-(`--comment N:TEXT`, `--keep-comments`); split the output (`--split-packets`,
+`--adjust-original`); shift, set or order times (`--time-shift`, `--set-time`, `--strict-order`);
+drop duplicates (`--dedup`, `--dedup-window`, `--dedup-seconds`,
+`--dedup-ignore`); remove bytes (`--chop`); replace the link type
+(`--link-type`); set packet comments (`--comment N:TEXT`,
+`--keep-comments`); split the output (`--split-packets`,
 `--split-seconds`); compress it (`--compress`). The code is
 [`src/cap/edit.rs`](src/cap/edit.rs).
 

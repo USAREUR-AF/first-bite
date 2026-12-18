@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::cli::{CapAction, CapInfoOpt, CapOpt};
-use time::utc;
+use time::{link_type_name, utc};
 
 pub fn run(opt: &CapOpt) -> ExitCode {
     match &opt.action {
@@ -275,30 +275,6 @@ fn compression_name(c: Compression) -> &'static str {
         Compression::Zstd => "zstd",
         Compression::Lz4 => "lz4",
     }
-}
-
-/// Names from the tcpdump.org LINKTYPE registry, for the values a sensor
-/// capture is likely to hold; others are shown as their number.
-fn link_type_name(value: u32) -> Option<&'static str> {
-    const USER: [&str; 16] = [
-        "USER0", "USER1", "USER2", "USER3", "USER4", "USER5", "USER6", "USER7", "USER8", "USER9",
-        "USER10", "USER11", "USER12", "USER13", "USER14", "USER15",
-    ];
-    Some(match value {
-        0 => "NULL",
-        1 => "ETHERNET",
-        9 => "PPP",
-        101 => "RAW",
-        105 => "IEEE802_11",
-        108 => "LOOP",
-        113 => "LINUX_SLL",
-        127 => "IEEE802_11_RADIOTAP",
-        147..=162 => USER[(value - 147) as usize],
-        228 => "IPV4",
-        229 => "IPV6",
-        276 => "LINUX_SLL2",
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
