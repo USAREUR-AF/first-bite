@@ -108,7 +108,8 @@ pub fn parse_time(text: &str) -> Result<Duration, String> {
         )
     };
     let b = text.as_bytes();
-    if b.len() < 19
+    if !text.is_ascii()
+        || b.len() < 19
         || b[4] != b'-'
         || b[7] != b'-'
         || !(b[10] == b'T' || b[10] == b' ')

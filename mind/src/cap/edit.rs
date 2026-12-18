@@ -29,10 +29,14 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
     let comments: BTreeMap<u64, &str> = opt.comment.iter().map(|(n, c)| (*n, c.as_str())).collect();
     let snaplen_or_shift = opt.snaplen.is_some() || opt.time_shift.is_some();
 
+    let resized = changes_section_length(opt);
     let mut tracker = Tracker::default();
     let mut out = Output::new(opt);
     for record in reader {
-        let record = record.map_err(|e| format!("{}: {e}", opt.input.display()))?;
+        let mut record = record.map_err(|e| format!("{}: {e}", opt.input.display()))?;
+        if resized {
+            record = record.without_section_length();
+        }
         let Some(packet) = tracker.add(&record) else {
             out.other(record, &tracker)?;
             continue;
@@ -87,8 +91,60 @@ pub fn run(opt: &CapEditOpt) -> Result<(), String> {
     out.finish()
 }
 
+/// Whether an option can make a section longer or shorter than its header
+/// says. The options are all named here so that a new one has to be placed.
+fn changes_section_length(opt: &CapEditOpt) -> bool {
+    let CapEditOpt {
+        packets,
+        keep,
+        from,
+        before,
+        snaplen,
+        comment,
+        split_packets,
+        split_seconds,
+        // These replace fields by others of the same size, or go with an
+        // option above, or change the file around the records.
+        input: _,
+        output: _,
+        adjust_original: _,
+        time_shift: _,
+        keep_comments: _,
+        compress: _,
+    } = opt;
+    !packets.is_empty()
+        || *keep
+        || from.is_some()
+        || before.is_some()
+        || snaplen.is_some()
+        || !comment.is_empty()
+        || split_packets.is_some()
+        || split_seconds.is_some()
+}
+
+/// Whether both paths lead to one regular file, through links as well.
+/// False when either does not exist.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    if !ma.is_file() || !mb.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (ma.dev(), ma.ino()) == (mb.dev(), mb.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    }
+}
+
 /// The output file, or the series of them when the output is split.
 struct Output {
+    input: PathBuf,
     base: PathBuf,
     compression: Compression,
     split_packets: Option<u64>,
@@ -105,6 +161,7 @@ struct Output {
 impl Output {
     fn new(opt: &CapEditOpt) -> Output {
         Output {
+            input: opt.input.clone(),
             base: opt.output.clone(),
             compression: match opt.compress {
                 CompressKind::None => Compression::None,
@@ -167,6 +224,9 @@ impl Output {
             if next {
                 self.next_file(time, tracker)?;
             }
+            if self.interval_start.is_none() {
+                self.interval_start = time;
+            }
         }
         let w = self
             .writer
@@ -206,6 +266,13 @@ impl Output {
     }
 
     fn open(&mut self, path: &Path) -> Result<(), String> {
+        // Creating the file would empty the input before it has been read.
+        if same_file(&self.input, path) {
+            return Err(format!(
+                "{}: the output is the input file; name another file",
+                path.display()
+            ));
+        }
         let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
         self.writer = Some(Writer::new(CompressedWriter::new(
             BufWriter::new(file),

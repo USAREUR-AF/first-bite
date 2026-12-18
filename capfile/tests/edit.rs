@@ -252,3 +252,24 @@ fn the_headers_are_those_of_the_current_section() {
     assert_eq!(t.headers().len(), 1);
     assert_eq!(t.headers()[0].bytes(), p[0].bytes());
 }
+
+#[test]
+fn a_section_header_can_be_written_without_its_length() {
+    for o in [Order::Little, Order::Big] {
+        let mut stated = shb(o, &[]);
+        let unstated = stated.clone();
+        stated[16..24].copy_from_slice(&match o {
+            Order::Little => 1234i64.to_le_bytes(),
+            Order::Big => 1234i64.to_be_bytes(),
+        });
+        let r = read_all(&stated).remove(0).without_section_length();
+        assert_eq!(r.bytes(), unstated);
+        assert!(
+            matches!(r.view(), View::Block(Block::SectionHeader(s)) if s.section_length == -1),
+            "{r:?}"
+        );
+        let interface = read_all(&[stated, idb(o, 65535, &[])].concat()).remove(1);
+        let bytes = interface.bytes().to_vec();
+        assert_eq!(interface.without_section_length().bytes(), bytes);
+    }
+}
