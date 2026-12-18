@@ -725,6 +725,22 @@ pub struct DiscoverOpt {
     #[arg(long, value_name = "DIR")]
     pub dictionary: Option<PathBuf>,
 
+    /// Name the IP addresses seen by this file in the format of /etc/hosts.
+    /// May be given more than once; the first name counts. No name is asked
+    /// for on the network.
+    #[arg(long, value_name = "FILE")]
+    pub hosts: Vec<PathBuf>,
+
+    /// Name the hardware addresses seen by this file in the format of
+    /// /etc/ethers: an address and a name on each line.
+    #[arg(long, value_name = "FILE")]
+    pub ethers: Vec<PathBuf>,
+
+    /// Give the vendor of each hardware address by this registry of the IEEE
+    /// in CSV: oui.csv, mam.csv, oui36.csv or iab.csv. May be given more than once.
+    #[arg(long, value_name = "FILE")]
+    pub oui: Vec<PathBuf>,
+
     /// Print the survey as JSON.
     #[arg(long)]
     pub json: bool,

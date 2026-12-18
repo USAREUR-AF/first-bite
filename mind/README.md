@@ -68,7 +68,8 @@ mind eth0 --tap-only --filter "udp port 40100" --pcap-dir /var/lib/tap \
 `mind discover <file>` or `mind discover --iface <name> --seconds <n>`
 surveys traffic without sending anything: talkers, ARP, flows, payload shapes
 and the goat-transformers pack a shape matches; `--json` for the report as
-JSON, `--dictionary` to decode flows on a dictionary's ports. The root
+JSON, `--dictionary` to decode flows on a dictionary's ports. `--hosts`,
+`--ethers` and `--oui` name the addresses seen, from files only. The root
 [README](../README.md#discovering-an-unknown-sensor) lists what it reports;
 the code is [`src/discover.rs`](src/discover.rs).
 
@@ -115,6 +116,7 @@ protocol headers if asked; the code is
 
 | File | What |
 |---|---|
+| [`src/names.rs`](src/names.rs) | names and vendors of the addresses in a survey, from files |
 | [`src/inspect.rs`](src/inspect.rs) | `--list-interfaces`, `--list-link-types` and `--print-filter` |
 | [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
 | [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |

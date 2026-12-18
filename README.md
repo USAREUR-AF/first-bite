@@ -267,6 +267,7 @@ mind discover capture.pcap                       # a file: pcap or pcapng
 sudo mind discover --iface eth0 --seconds 60     # live, then report
 mind discover capture.pcap --filter "not port 22" --json
 mind discover capture.pcap --dictionary dictionaries/weather-station
+mind discover capture.pcap --hosts /etc/hosts --oui /usr/share/ieee-data/oui.csv
 ```
 
 | It reports | Detail |

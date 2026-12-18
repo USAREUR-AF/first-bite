@@ -350,3 +350,51 @@ fn vlan_tags_and_labels_are_skipped_behind_every_link_header() {
         );
     }
 }
+
+#[test]
+fn addresses_are_named_from_files() {
+    let path = capture("names");
+    let dir = path.with_extension("d");
+    fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.join(name);
+        fs::write(&p, text).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let hosts = file(
+        "hosts",
+        "# a comment\n192.0.2.9 collector alias # its name\n192.0.2.9 other\nnonsense\n198.51.100.77 unseen\n",
+    );
+    let ethers = file("ethers", "2:11:22:33:44:55 sensor-nic\n");
+    let path = path.to_str().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mind"))
+        .args([
+            "discover", path, "--json", "--hosts", &hosts, "--ethers", &ethers,
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("line 4: not an address and a name"),
+        "{error}"
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let expected = serde_json::json!([
+        {"address": "192.0.2.9", "name": "collector"},
+        {"address": "02:11:22:33:44:55", "name": "sensor-nic"},
+    ]);
+    assert_eq!(report["names"], expected);
+
+    let (ok, text) = discover(&[path, "--hosts", &hosts]);
+    assert!(
+        ok && text.contains("Names (address, name, vendor)"),
+        "{text}"
+    );
+    let (ok, text) = discover(&[path]);
+    assert!(ok && !text.contains("Names ("), "{text}");
+    assert!(!discover(&[path, "--oui", &hosts]).0);
+    assert!(!discover(&[path, "--hosts", "no-such-file"]).0);
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_file(path).unwrap();
+}
