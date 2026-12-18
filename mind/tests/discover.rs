@@ -310,3 +310,43 @@ fn a_missing_file_fails_cleanly() {
     let (ok, _) = discover(&["/nonexistent/capture.pcap"]);
     assert!(!ok);
 }
+
+#[test]
+fn vlan_tags_and_labels_are_skipped_behind_every_link_header() {
+    let frame = udp([192, 0, 2, 1], 5000, [192, 0, 2, 2], 6000, b"reading");
+    let packet = &frame[14..];
+    // What stands between the addresses and the packet.
+    let kinds: [&[u8]; 4] = [
+        &[0x08, 0x00],
+        &[0x81, 0x00, 0, 5, 0x08, 0x00],
+        &[0x88, 0xa8, 0, 6, 0x81, 0x00, 0, 5, 0x08, 0x00],
+        &[0x88, 0x47, 0x00, 0x06, 0x41, 64],
+    ];
+    let cooked = [&[0, 0, 0, 1, 0, 6][..], &SRC_MAC, &[0, 0]].concat();
+    for (name, link, head) in [
+        ("ethernet", 1u32, &frame[..12]),
+        ("cooked", 113, &cooked[..]),
+    ] {
+        let path = std::env::temp_dir().join(format!(
+            "mind-discover-{}-tags-{name}.pcap",
+            std::process::id()
+        ));
+        let frames: Vec<(u32, Vec<u8>)> = kinds
+            .iter()
+            .map(|kind| (1, [head, kind, packet].concat()))
+            .collect();
+        write_pcap(&path, &frames);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[20..24].copy_from_slice(&link.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
+        let (ok, json) = discover(&[path.to_str().unwrap(), "--json"]);
+        fs::remove_file(&path).unwrap();
+        assert!(ok, "{name}");
+        let report: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            flow(&report, "192.0.2.2:6000")["packets"],
+            4,
+            "{name}: {json}"
+        );
+    }
+}

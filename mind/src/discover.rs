@@ -10,9 +10,10 @@
 //! With a dictionary, flows on a port an interface claims are decoded and
 //! their message types counted.
 
-use crate::source::{Frame, FrameSource, LinkType, SourceError};
+use crate::decap;
+use crate::source::{accepts_promiscuous, Frame, FrameSource, LinkType, SourceError};
 use bite::Dictionary;
-use etherparse::{NetSlice, SlicedPacket, TransportSlice};
+use etherparse::{NetSlice, TransportSlice};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
@@ -227,6 +228,15 @@ pub struct Survey<'d> {
     last: Option<SystemTime>,
 }
 
+/// The type and payload after the VLAN tags that `ethertype` may announce.
+fn untagged(mut ethertype: u16, mut payload: &[u8]) -> (u16, &[u8]) {
+    while let (0x8100 | 0x88a8, [_, _, high, low, rest @ ..]) = (ethertype, payload) {
+        ethertype = u16::from_be_bytes([*high, *low]);
+        payload = rest;
+    }
+    (ethertype, payload)
+}
+
 impl<'d> Survey<'d> {
     pub fn new(dictionary: Option<&'d Dictionary>) -> Self {
         Survey {
@@ -251,16 +261,20 @@ impl<'d> Survey<'d> {
                 if frame.data.len() < 14 {
                     return;
                 }
-                let mut ethertype = u16::from_be_bytes([frame.data[12], frame.data[13]]);
-                let mut at = 14;
-                // VLAN tags.
-                while matches!(ethertype, 0x8100 | 0x88a8) && frame.data.len() >= at + 4 {
-                    ethertype = u16::from_be_bytes([frame.data[at + 2], frame.data[at + 3]]);
-                    at += 4;
-                }
-                (Some(mac(&frame.data[6..12])), ethertype, &frame.data[at..])
+                let ethertype = u16::from_be_bytes([frame.data[12], frame.data[13]]);
+                let (ethertype, after) = untagged(ethertype, &frame.data[14..]);
+                (Some(mac(&frame.data[6..12])), ethertype, after)
             }
             LinkType::RawIp => (None, 0x0800, frame.data),
+            LinkType::LinuxSll | LinkType::LinuxSll2 => {
+                let Some(cooked) = decap::cooked(frame.link, frame.data) else {
+                    return;
+                };
+                let source = (cooked.address.len() == 6).then(|| mac(cooked.address));
+                // libpcap puts a VLAN tag back after this header.
+                let (ethertype, after) = untagged(cooked.protocol.unwrap_or(0), cooked.payload);
+                (source, ethertype, after)
+            }
         };
         if ethertype == 0x0806 {
             if after.len() >= 28 {
@@ -273,21 +287,29 @@ impl<'d> Survey<'d> {
             }
             return;
         }
-        if ethertype != 0x0800 {
+        let mut other = || {
             *self
                 .other_ethertypes
                 .entry(format!("0x{ethertype:04x}"))
                 .or_default() += 1;
+        };
+        let labelled = decap::is_mpls(ethertype);
+        if ethertype != 0x0800 && !labelled {
+            other();
             return;
         }
-        let sliced = match frame.link {
-            LinkType::Ethernet => SlicedPacket::from_ethernet(frame.data),
-            LinkType::RawIp => SlicedPacket::from_ip(frame.data),
+        let sliced = decap::slice(frame.link, frame.data);
+        let ip = match &sliced {
+            Ok(sliced) => match &sliced.net {
+                Some(NetSlice::Ipv4(ip)) => Some(ip),
+                _ => None,
+            },
+            Err(_) => None,
         };
-        let Ok(sliced) = sliced else {
-            return;
-        };
-        let Some(NetSlice::Ipv4(ip)) = &sliced.net else {
+        let (Ok(sliced), Some(ip)) = (&sliced, ip) else {
+            if labelled {
+                other();
+            }
             return;
         };
         let source = ip.header().source_addr();
@@ -487,6 +509,9 @@ pub fn run(opt: &crate::cli::DiscoverOpt) -> std::process::ExitCode {
             "mind discover: listening for {} s; nothing is sent",
             opt.seconds
         );
+        if !opt.iface.as_deref().is_some_and(accepts_promiscuous) {
+            eprintln!("mind discover: any sees only what the host's interfaces accept");
+        }
     }
     let report = match survey(source.as_mut(), dictionary.as_ref(), limit) {
         Ok(report) => report,

@@ -129,7 +129,9 @@ on ports no interface in the dictionary claims.
 |---|---|
 | capture on several interfaces, loss counters, clean stop on SIGTERM | built; measured on two interfaces with 500 of 500 packets decoded |
 | VLAN-tagged frames (802.1Q, QinQ) | built: the tag is skipped when locating the IP header |
-| GRE, ERSPAN I/II/III and VXLAN mirrors | built: unwrapped before decoding; tested with constructed frames |
+| GRE, ERSPAN I/II/III, VXLAN and Geneve mirrors | built: unwrapped before decoding; Geneve on the ports `--geneve-port` names, commonly 6081; tested with constructed frames |
+| MPLS labels, also inside GRE | built: skipped when locating the IP header, as is a pseudowire's control word; tested with constructed frames |
+| Linux cooked captures (the `any` interface), versions 1 and 2 | built; tested on a virtual link. `any` cannot be promiscuous: it sees only what the host's interfaces accept, so name the capture interface on a tap or mirror port |
 | which interface, and so which direction, a record came from | not built: the record has no field for it |
 | reassembly of fragmented IP datagrams and of TCP streams | not built: a message split across packets is decoded from its first packet only |
 | hardware timestamps from the capture card | not built: timestamps are the kernel's |

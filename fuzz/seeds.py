@@ -10,8 +10,9 @@
                    from the dictionary's vectors.
   frame_pipeline   every frame of examples/weather-station.pcap as captured,
                    as a raw IP packet, and wrapped in each tunnel the pipeline
-                   unwraps (GRE, ERSPAN types I to III, VXLAN), each after its
-                   option byte.
+                   unwraps (GRE, ERSPAN types I to III, VXLAN, Geneve), behind
+                   an MPLS label and in both Linux cooked headers, each after
+                   its option byte.
   read_capture     the pcap files in examples/ as shipped, and the frames of
                    examples/weather-station.pcap rewritten as pcapng in each
                    byte order and as two sections, one of each order.
@@ -33,6 +34,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VXLAN_PORT = 4789
+GENEVE_PORT = 6081
+# One label, the bottom of its stack.
+LABEL = bytes([0x00, 0x06, 0x41, 64])
 
 
 def write(directory: Path, data: bytes) -> None:
@@ -90,6 +94,12 @@ def gre(flags: int, protocol: int, extra: bytes, inner: bytes) -> bytes:
 def vxlan(inner: bytes) -> bytes:
     body = bytes([0x08, 0, 0, 0, 0, 0, 0x2A, 0]) + inner
     udp = struct.pack(">HHHH", 49152, VXLAN_PORT, 8 + len(body), 0) + body
+    return ETHERNET + ipv4(17, udp)
+
+
+def geneve(inner: bytes) -> bytes:
+    body = bytes([0x01, 0, 0x65, 0x58, 0, 0, 0x2A, 0, 0, 1, 1, 0]) + inner
+    udp = struct.pack(">HHHH", 49152, GENEVE_PORT, 8 + len(body), 0) + body
     return ETHERNET + ipv4(17, udp)
 
 
@@ -186,8 +196,8 @@ def main() -> int:
             only = [(path, text) for path, text in pairs if path.startswith(interface + "/")]
             write(out / "load_dictionary", packed(only, payload))
 
-    # Option byte: bit 0 raw IP, bit 1 keep GRE, bit 2 unwrap VXLAN, bits 4-7
-    # the dictionary. The example capture is of the weather-station dictionary.
+    # Option byte: bit 0 raw IP, bit 1 keep GRE, bit 2 unwrap VXLAN
+    # and Geneve, bit 3 Linux cooked, bits 4-7 the dictionary. The example capture is of the weather-station dictionary.
     index = [d.name for d in shipped].index("weather-station") << 4
     sequence = bytes([0, 0, 0, 1])
     for frame in pcap_frames(ROOT / "examples" / "weather-station.pcap"):
@@ -203,6 +213,12 @@ def main() -> int:
             (2, gre(0x00, 0x6558, b"", frame)),
             (4, vxlan(frame)),
             (4, vxlan(gre(0x00, 0x6558, b"", frame))),
+            (4, geneve(frame)),
+            (0, frame[:12] + b"\x88\x47" + LABEL + packet),
+            (0, frame[:12] + b"\x88\x47" + LABEL + bytes(4) + frame),
+            (0, gre(0x00, 0x8847, b"", LABEL + packet)),
+            (8, bytes([0, 0, 0, 1, 0, 6]) + frame[6:12] + bytes(2) + b"\x08\x00" + packet),
+            (9, b"\x08\x00" + bytes([0, 0, 0, 0, 0, 3, 0, 1, 0, 6]) + frame[6:12] + bytes(2) + packet),
         ]
         for options, data in wrapped:
             write(out / "frame_pipeline", bytes([index | options]) + data)

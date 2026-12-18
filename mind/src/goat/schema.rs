@@ -158,7 +158,7 @@ pub fn record_schema(
             ),
             (
                 "tunnel",
-                json!({"enum": ["gre", "erspan", "vxlan"], "description": "tunnel the packet was unwrapped from; absent when there was none"}),
+                json!({"enum": ["gre", "erspan", "vxlan", "geneve"], "description": "tunnel the packet was unwrapped from; absent when there was none"}),
             ),
             (
                 "dictionary",

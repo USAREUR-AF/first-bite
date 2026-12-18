@@ -1,5 +1,6 @@
 //! Where frames come from: a live interface, a capture file, or a UDP socket.
 
+use log::info;
 use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -14,6 +15,10 @@ pub enum LinkType {
     Ethernet,
     /// An IPv4 or IPv6 header with nothing in front of it.
     RawIp,
+    /// A Linux cooked header, version 1 or 2, as a capture on the `any`
+    /// interface has.
+    LinuxSll,
+    LinuxSll2,
 }
 
 /// One captured frame, borrowed from the source that produced it.
@@ -36,7 +41,7 @@ pub enum SourceError {
     Pcap(#[from] pcap::Error),
     #[error("socket: {0}")]
     Io(#[from] std::io::Error),
-    #[error("link type {name} ({number}) is not supported; capture on an Ethernet or raw-IP link")]
+    #[error("link type {name} ({number}) is not supported; capture on an Ethernet, raw-IP or Linux cooked link")]
     UnsupportedLink { name: String, number: i32 },
     #[error("capture on {device} stopped: {reason}")]
     CaptureStopped { device: String, reason: String },
@@ -126,6 +131,8 @@ pub(crate) fn link_type(datalink: pcap::Linktype) -> Result<LinkType, SourceErro
     match datalink {
         pcap::Linktype::ETHERNET => Ok(LinkType::Ethernet),
         pcap::Linktype::RAW | pcap::Linktype::IPV4 | pcap::Linktype::IPV6 => Ok(LinkType::RawIp),
+        pcap::Linktype::LINUX_SLL => Ok(LinkType::LinuxSll),
+        pcap::Linktype::LINUX_SLL2 => Ok(LinkType::LinuxSll2),
         other => Err(SourceError::UnsupportedLink {
             name: other.get_name().unwrap_or_else(|_| "unknown".to_string()),
             number: other.0,
@@ -159,6 +166,12 @@ fn timestamp(header: &pcap::PacketHeader, precision: pcap::Precision) -> SystemT
 #[cfg(unix)]
 const IDLE_WAIT: Duration = Duration::from_millis(1);
 
+/// Whether the device can be captured in promiscuous mode. Linux's `any`,
+/// which stands for every interface, cannot, and libpcap refuses to open it so.
+pub fn accepts_promiscuous(device: &str) -> bool {
+    device != "any"
+}
+
 /// Frames from a network interface.
 pub struct LiveCapture {
     capture: pcap::Capture<pcap::Active>,
@@ -169,8 +182,14 @@ pub struct LiveCapture {
 impl LiveCapture {
     /// Open `device`.
     pub fn open(device: &str, options: &CaptureOptions) -> Result<Self, SourceError> {
+        let promiscuous = options.promiscuous && accepts_promiscuous(device);
+        if options.promiscuous && !promiscuous {
+            info!(
+                "capture {device}: not promiscuous: it sees only what the host's interfaces accept"
+            );
+        }
         let mut inactive = pcap::Capture::from_device(device)?
-            .promisc(options.promiscuous)
+            .promisc(promiscuous)
             .immediate_mode(true)
             .buffer_size(i32::try_from(options.buffer_bytes).unwrap_or(i32::MAX))
             .timeout(POLL_INTERVAL.as_millis() as i32)

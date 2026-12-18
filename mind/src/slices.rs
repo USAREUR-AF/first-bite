@@ -198,6 +198,8 @@ fn network(link: LinkType) -> u32 {
     match link {
         LinkType::Ethernet => 1,
         LinkType::RawIp => 101,
+        LinkType::LinuxSll => 113,
+        LinkType::LinuxSll2 => 276,
     }
 }
 
