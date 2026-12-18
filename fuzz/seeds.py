@@ -15,12 +15,16 @@
   read_capture     the pcap files in examples/ as shipped, and the frames of
                    examples/weather-station.pcap rewritten as pcapng in each
                    byte order and as two sections, one of each order.
+  read_compressed  the read_capture seeds compressed: gzip, Zstandard frames
+                   with raw blocks (RFC 8878), and LZ4 frames with stored
+                   blocks (the LZ4 frame format), in pieces of 200 bytes.
 
 The corpus is generated, not committed: a seed never goes stale against the
 dictionaries. Standard library only. Each input is named by its SHA-1, as
 libFuzzer names what it finds.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import struct
@@ -119,6 +123,52 @@ def pcapng_section(order: str, frames) -> bytes:
     return b"".join(blocks)
 
 
+def zstd_frames(data: bytes) -> bytes:
+    """Zstandard frames of at most 200 bytes, each one raw block (RFC 8878
+    3.1.1): single segment, a one-byte content size, no checksum."""
+    out = b""
+    for at in range(0, len(data), 200):
+        piece = data[at : at + 200]
+        header = (1 | (len(piece) << 3)).to_bytes(3, "little")
+        out += b"\x28\xb5\x2f\xfd\x20" + bytes([len(piece)]) + header + piece
+    return out
+
+
+def xxh32_short(data: bytes) -> int:
+    """xxHash32 of fewer than 16 bytes, seed 0, after the xxHash specification."""
+    p1, p2, p3, p4, p5 = 2654435761, 2246822519, 3266489917, 668265263, 374761393
+    mask = 0xFFFFFFFF
+
+    def rotl(x, r):
+        return ((x << r) | (x >> (32 - r))) & mask
+
+    acc = (p5 + len(data)) & mask
+    whole = len(data) // 4 * 4
+    for at in range(0, whole, 4):
+        lane = int.from_bytes(data[at : at + 4], "little")
+        acc = rotl((acc + lane * p3) & mask, 17) * p4 & mask
+    for byte in data[whole:]:
+        acc = rotl((acc + byte * p5) & mask, 11) * p1 & mask
+    acc ^= acc >> 15
+    acc = acc * p2 & mask
+    acc ^= acc >> 13
+    acc = acc * p3 & mask
+    return acc ^ (acc >> 16)
+
+
+def lz4_frames(data: bytes) -> bytes:
+    """LZ4 frames of at most 200 bytes: version 01, independent 64 KB
+    blocks, one block stored uncompressed, the end mark."""
+    descriptor = bytes([0x60, 0x40])
+    check = bytes([(xxh32_short(descriptor) >> 8) & 0xFF])
+    out = b""
+    for at in range(0, len(data), 200):
+        piece = data[at : at + 200]
+        size = struct.pack("<I", 0x80000000 | len(piece))
+        out += b"\x04\x22\x4d\x18" + descriptor + check + size + piece + struct.pack("<I", 0)
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "fuzz" / "corpus")
@@ -163,6 +213,12 @@ def main() -> int:
     for order in "<>":
         write(out / "read_capture", pcapng_section(order, frames))
     write(out / "read_capture", pcapng_section("<", frames[:1]) + pcapng_section(">", frames[1:]))
+
+    for seed in sorted((out / "read_capture").iterdir()):
+        data = seed.read_bytes()
+        write(out / "read_compressed", gzip.compress(data, mtime=0))
+        write(out / "read_compressed", zstd_frames(data))
+        write(out / "read_compressed", lz4_frames(data))
 
     for target in sorted(p for p in out.iterdir() if p.is_dir()):
         print(f"{target}: {len(list(target.iterdir()))} inputs")

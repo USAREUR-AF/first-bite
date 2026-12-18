@@ -10,7 +10,9 @@
 //!
 //! The layouts come from the pcap file format (draft-ietf-opsawg-pcap) and
 //! the pcapng file format (draft-ietf-opsawg-pcapng). Parsing of a framed
-//! record uses the slice parsers of the `pcap-file` crate.
+//! record uses the slice parsers of the `pcap-file` crate. [`Reader::open`]
+//! also reads files compressed with gzip, Zstandard or LZ4, and
+//! [`CompressedWriter`] writes them.
 
 use std::io::{self, Read, Write};
 
@@ -21,7 +23,9 @@ use pcap_file::Endianness;
 pub use pcap_file;
 
 mod annotations;
+mod compression;
 pub use annotations::{Address, NameRecord, ProcessThread};
+pub use compression::{decompress, CompressedWriter, Compression};
 
 /// The two capture file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +169,7 @@ pub struct Reader<R> {
     offset: u64,
     state: State,
     done: bool,
+    pub(crate) compression: Compression,
 }
 
 impl<R: Read> Reader<R> {
@@ -193,7 +198,14 @@ impl<R: Read> Reader<R> {
             offset: 0,
             state,
             done: false,
+            compression: Compression::None,
         })
+    }
+
+    /// How the file was compressed: [`Compression::None`] unless the reader
+    /// came from [`Reader::open`], which recognises a compressed file.
+    pub fn compression(&self) -> Compression {
+        self.compression
     }
 
     pub fn format(&self) -> Format {
@@ -426,7 +438,7 @@ impl<W: Write> Writer<W> {
 
 /// Fills `buf` from `src`; returns how many bytes it got, fewer only at the
 /// end of the input.
-fn read_full<R: Read>(src: &mut R, buf: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn read_full<R: Read>(src: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     let mut got = 0;
     while got < buf.len() {
         match src.read(&mut buf[got..]) {
