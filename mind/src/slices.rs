@@ -13,7 +13,6 @@
 //! a doubling wait; a slice that still fails stays on disk, in the ring.
 
 use crate::source::{CaptureStats, Frame, FrameSource, LinkType, SourceError};
-use chrono::{DateTime, Utc};
 use log::{info, warn};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -21,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 /// The content type a published slice carries.
 pub const PCAP_CONTENT_TYPE: &str = "application/vnd.tcpdump.pcap";
@@ -477,11 +478,12 @@ fn publish_loop(
 
 /// `<prefix>-<UTC start, to the second>-<sequence>.pcap`.
 fn slice_name(prefix: &str, started: SystemTime, sequence: u64) -> String {
-    let time: DateTime<Utc> = started.into();
-    format!(
-        "{prefix}-{}-{sequence:06}.pcap",
-        time.format("%Y%m%dT%H%M%SZ")
-    )
+    let time = OffsetDateTime::from(started)
+        .format(format_description!(
+            "[year][month][day]T[hour][minute][second]Z"
+        ))
+        .expect("a date-time has every part the description names");
+    format!("{prefix}-{time}-{sequence:06}.pcap")
 }
 
 #[cfg(test)]

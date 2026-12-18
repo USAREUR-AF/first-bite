@@ -3,7 +3,6 @@
 use crate::error::Error;
 use crate::pipeline::{Pipeline, Skip};
 use crate::source::{CaptureStats, FrameSource};
-use chrono::{DateTime, Utc};
 use datamodels::packets::PacketInfoWithParsedMessage;
 use log::{debug, info, log_enabled, warn, Level};
 use serde::Serialize;
@@ -11,6 +10,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 /// Kind of a structured log line. Log shippers key on this.
 #[derive(Serialize, Debug)]
@@ -57,7 +58,7 @@ pub struct OutputFile {
 impl OutputFile {
     /// Create `completelog_<UTC time>.log` in the working directory.
     pub fn create() -> Result<Self, Error> {
-        let path = complete_log_name(Utc::now());
+        let path = complete_log_name(OffsetDateTime::now_utc());
         let file = create_private(&path).map_err(|source| Error::OutputFile {
             path: path.clone(),
             source,
@@ -216,18 +217,25 @@ impl LossReport {
 }
 
 /// `completelog_<UTC time to the second>.log`.
-fn complete_log_name(now: DateTime<Utc>) -> String {
-    format!("completelog_{}.log", now.format("%Y%m%d%H%M%S"))
+fn complete_log_name(now: OffsetDateTime) -> String {
+    let time = now
+        .to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year][month][day][hour][minute][second]"
+        ))
+        .expect("a date-time has every part the description names");
+    format!("completelog_{time}.log")
 }
 
 #[cfg(test)]
 mod time_tests {
     use super::complete_log_name;
-    use chrono::{TimeZone, Utc};
+    use time::macros::datetime;
+    use time::Duration;
 
     #[test]
     fn the_output_file_is_named_by_its_utc_time_to_the_second() {
-        let now = Utc.timestamp_opt(1_772_600_767, 999_999_999).unwrap();
+        let now = datetime!(2026-03-04 05:06:07 UTC) + Duration::nanoseconds(999_999_999);
         assert_eq!(complete_log_name(now), "completelog_20260304050607.log");
     }
 }

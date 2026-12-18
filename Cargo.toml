@@ -37,7 +37,6 @@ aws-smithy-types = "1"
 # signature of the Azure sink and for the version and FIPS-mode queries.
 aws-lc-rs = { version = "1.19", default-features = false }
 base64 = "0.23"
-chrono = "0.4"
 ciborium = "0.2"
 clap = { version = "4", features = ["derive"] }
 colored = "3"
@@ -74,6 +73,9 @@ serde_norway = "0.9"
 sha2 = "0.11"
 socket2 = "0.6"
 thiserror = "2"
+# Clock readings and their text; already built by x509-parser, rcgen and the
+# AWS and Zenoh crates.
+time = { version = "0.3.47", features = ["formatting", "macros", "parsing", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "net"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12"] }
 webpki-roots = "1"

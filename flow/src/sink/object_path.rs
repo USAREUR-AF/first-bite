@@ -5,8 +5,9 @@
 //! bytes, which makes a repeated upload of the same record overwrite itself,
 //! and in the extension of the encoding: `json` or `cbor`.
 
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 /// Longest topic kept in an object name, in bytes. Object stores cap a name
 /// at about 1,024 bytes; the rest of the name needs under 120.
@@ -45,22 +46,31 @@ pub fn topic_path(topic: &str) -> String {
     path
 }
 
+/// `<Y>/<m>/<d>/<H>/<M>/<S>` in UTC, without the fraction of a second.
+fn time_path(now: OffsetDateTime) -> String {
+    now.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year]/[month]/[day]/[hour]/[minute]/[second]"
+        ))
+        .expect("a date-time has every part the description names")
+}
+
 /// `all-time-topic/<Y>/<m>/<d>/<H>/<M>/<S>/<topic>/<sha256>.<extension>`
-pub fn time_then_topic(topic: &str, record: &[u8], extension: &str, now: DateTime<Utc>) -> String {
+pub fn time_then_topic(topic: &str, record: &[u8], extension: &str, now: OffsetDateTime) -> String {
     let topic = topic_path(topic);
     format!(
         "all-time-topic/{}/{topic}/{}.{extension}",
-        now.format("%Y/%m/%d/%H/%M/%S"),
+        time_path(now),
         sha256_hex(record)
     )
 }
 
 /// `all-topic-time/<topic>/<Y>/<m>/<d>/<H>/<M>/<S>/<sha256>.<extension>`
-pub fn topic_then_time(topic: &str, record: &[u8], extension: &str, now: DateTime<Utc>) -> String {
+pub fn topic_then_time(topic: &str, record: &[u8], extension: &str, now: OffsetDateTime) -> String {
     let topic = topic_path(topic);
     format!(
         "all-topic-time/{topic}/{}/{}.{extension}",
-        now.format("%Y/%m/%d/%H/%M/%S"),
+        time_path(now),
         sha256_hex(record)
     )
 }
@@ -72,7 +82,8 @@ fn sha256_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use time::macros::datetime;
+    use time::Duration;
 
     const EMPTY_OBJECT_SHA256: &str =
         "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
@@ -89,7 +100,7 @@ mod tests {
         assert_eq!(topic_path("..."), "...");
 
         // A fraction of a second is left out of the name.
-        let now = Utc.timestamp_opt(1_772_600_767, 999_999_999).unwrap();
+        let now = datetime!(2026-03-04 05:06:07 UTC) + Duration::nanoseconds(999_999_999);
         assert_eq!(
             time_then_topic("WX", b"{}", "json", now),
             format!(
@@ -98,7 +109,7 @@ mod tests {
             )
         );
 
-        let now = Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap();
+        let now = datetime!(2026-03-04 05:06:07 UTC);
         for name in [
             time_then_topic("../../../etc", b"{}", "json", now),
             topic_then_time("../../../etc", b"{}", "json", now),
@@ -119,7 +130,7 @@ mod tests {
 
     #[test]
     fn names_are_ordered_by_time_or_by_topic() {
-        let now = Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap();
+        let now = datetime!(2026-03-04 05:06:07 UTC);
         assert_eq!(
             time_then_topic("WX/Observation", b"{}", "json", now),
             format!("all-time-topic/2026/03/04/05/06/07/WX/Observation/{EMPTY_OBJECT_SHA256}.json")

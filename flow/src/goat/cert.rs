@@ -8,7 +8,6 @@
 
 use super::config::GoatConfig;
 use super::GoatError;
-use chrono::DateTime;
 use rustls_pki_types::{CertificateDer, UnixTime};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,10 +37,14 @@ pub fn now_unix() -> i64 {
 }
 
 fn utc(unix: i64) -> String {
-    DateTime::from_timestamp(unix, 0).map_or_else(
-        || format!("{unix} s after 1970"),
-        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
-    )
+    match time::OffsetDateTime::from_unix_timestamp(unix) {
+        Ok(time) => time
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute] UTC"
+            ))
+            .expect("a date-time has every part the description names"),
+        Err(_) => format!("{unix} s after 1970"),
+    }
 }
 
 /// Run every check with the clock reading `now` and report each one. A check

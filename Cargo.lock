@@ -742,10 +742,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -924,12 +922,12 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 name = "cotify"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "quick-xml",
  "serde",
  "serde_json",
  "serde_norway",
  "thiserror",
+ "time",
 ]
 
 [[package]]
@@ -1363,7 +1361,6 @@ dependencies = [
  "aws-smithy-types",
  "base64 0.23.1",
  "bite",
- "chrono",
  "ciborium",
  "cotify",
  "goat-transformers",
@@ -1382,6 +1379,7 @@ dependencies = [
  "sha2",
  "socket2 0.6.5",
  "thiserror",
+ "time",
  "tokio",
  "tokio-rustls",
  "webpki-roots",
@@ -2275,13 +2273,13 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "logger"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "colored",
  "datamodels",
  "env_logger",
  "log",
  "serde",
  "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -2339,7 +2337,6 @@ version = "1.2.0"
 dependencies = [
  "base64 0.23.1",
  "bite",
- "chrono",
  "clap",
  "ctrlc",
  "datamodels",
@@ -2355,6 +2352,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "time",
 ]
 
 [[package]]

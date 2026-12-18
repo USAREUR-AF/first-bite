@@ -149,7 +149,7 @@ pub fn probe(config: &GoatConfig) -> Result<Delivery, GoatError> {
             "format": config.publish.format,
             "instance": config.publish.instance,
             "site": config.publish.site,
-            "time": chrono::Utc::now().to_rfc3339(),
+            "time": cotify::times::rfc3339(time::OffsetDateTime::now_utc()),
         })
         .to_string();
         let outcome = probe_with(config, &writer, &key, &payload).await;

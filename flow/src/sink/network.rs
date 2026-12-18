@@ -26,7 +26,6 @@ use crate::security::{
     is_loopback_host, provider, Fips, PathPosture, Policy, ProbeTarget, Security, Transport,
 };
 use async_trait::async_trait;
-use chrono::Utc;
 use log::{debug, info, warn};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
@@ -38,6 +37,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpSocket, UdpSocket};
 use tokio::sync::{mpsc, OnceCell};
@@ -139,12 +139,15 @@ impl Payload {
                     .and_then(serde_json::Value::as_object)
                     .ok_or(cotify::CotError::NoMessage)?;
                 Ok(mapping
-                    .event(message, Utc::now())?
+                    .event(message, OffsetDateTime::now_utc())?
                     .cot_xml_string
                     .into_bytes())
             }
             #[cfg(feature = "goat-transformers")]
-            Payload::Xf(xf) => Ok(xf.convert_at(record, Utc::now())?.text.into_bytes()),
+            Payload::Xf(xf) => Ok(xf
+                .convert_at(record, OffsetDateTime::now_utc())?
+                .text
+                .into_bytes()),
         }
     }
 }

@@ -24,7 +24,6 @@ goat-transformers = ["flow/goat-transformers"]
 [dependencies]
 base64.workspace = true
 bite.workspace = true
-chrono.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
 datamodels.workspace = true
@@ -38,6 +37,7 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 hex.workspace = true

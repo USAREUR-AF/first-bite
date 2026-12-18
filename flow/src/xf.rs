@@ -86,11 +86,12 @@ mod engine {
     use crate::xf_embedded;
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine as _;
-    use chrono::{DateTime, Utc};
     use goat_transformers::{Engine, Value};
     use serde::{Deserialize, Serialize};
     use std::path::Path;
     use std::sync::Arc;
+    use time::macros::format_description;
+    use time::OffsetDateTime;
 
     /// The target format whose output is published as the `cot` transform
     /// publishes it.
@@ -358,7 +359,7 @@ mod engine {
         /// `stale_minutes`) after the configured context, so a configured
         /// value of either wins, and a value the payload carries wins over
         /// both.
-        pub fn convert_at(&self, record: &str, now: DateTime<Utc>) -> Result<Converted, XfError> {
+        pub fn convert_at(&self, record: &str, now: OffsetDateTime) -> Result<Converted, XfError> {
             let record: serde_json::Value = serde_json::from_str(record)?;
             let payload = record
                 .get("data_encoded_inner")
@@ -366,7 +367,8 @@ mod engine {
                 .ok_or(XfError::NoPayload)?;
             let payload = hex::encode(STANDARD.decode(payload)?);
             let from = self.format(&record)?;
-            let time_ms = now.timestamp_millis();
+            // Whole milliseconds since 1970, cut towards the past.
+            let time_ms = now.unix_timestamp_nanos().div_euclid(1_000_000) as i64;
             let mut context = self.context.clone();
             context.push(("time_ms".to_string(), Value::I64(time_ms)));
             context.push((
@@ -391,7 +393,12 @@ mod engine {
             }
             let text = self.engine.encode(&self.to, &entity).map_err(failed)?;
             Ok(Converted {
-                datetime: now.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+                datetime: now
+                    .to_offset(time::UtcOffset::UTC)
+                    .format(format_description!(
+                        "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+                    ))
+                    .expect("a date-time has every part the description names"),
                 text,
             })
         }
@@ -400,7 +407,7 @@ mod engine {
         /// Cursor-on-Target it is the object the `cot` transform publishes,
         /// `{"cot_datetime": ..., "cot_xml_string": ...}`; for another
         /// target, `{"xf_datetime": ..., "xf_format": ..., "xf_string": ...}`.
-        pub fn apply_at(&self, record: &str, now: DateTime<Utc>) -> Result<String, XfError> {
+        pub fn apply_at(&self, record: &str, now: OffsetDateTime) -> Result<String, XfError> {
             let converted = self.convert_at(record, now)?;
             let json = if self.to == COT_XML {
                 serde_json::to_string(&CotEnvelope {
@@ -419,14 +426,15 @@ mod engine {
 
         /// [`Xf::apply_at`] with the output created now.
         pub fn apply(&self, record: &str) -> Result<String, XfError> {
-            self.apply_at(record, Utc::now())
+            self.apply_at(record, OffsetDateTime::now_utc())
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
-        use chrono::TimeZone;
+        use time::macros::datetime;
+        use time::Duration;
 
         /// The Position record of `examples/weather-station.records.jsonl`,
         /// cut to the keys the transform reads.
@@ -444,8 +452,8 @@ mod engine {
             Xf::from_config(&config(yaml)).unwrap_err().to_string()
         }
 
-        fn noon() -> DateTime<Utc> {
-            Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap()
+        fn noon() -> OffsetDateTime {
+            datetime!(2026-03-04 12:00:00 UTC)
         }
 
         #[test]
@@ -465,7 +473,7 @@ mod engine {
         #[test]
         fn the_time_is_cut_to_whole_milliseconds() {
             let xf = xf("to: cot-xml\ncontext: { type: a-f-G, how: m-g }\nstale_minutes: 10\n");
-            let now = Utc.timestamp_opt(1_772_625_600, 123_999_999).unwrap();
+            let now = noon() + Duration::nanoseconds(123_999_999);
             let converted = xf.convert_at(POSITION, now).unwrap();
             assert_eq!(converted.datetime, "2026-03-04T12:00:00.123Z");
             assert!(

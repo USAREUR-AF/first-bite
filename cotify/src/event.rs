@@ -1,12 +1,13 @@
 //! Build the Cursor-on-Target event for one decoded message.
 
 use crate::mapping::{EventType, Form, Mapping, Position, UNKNOWN_ERROR};
-use chrono::{DateTime, Duration, Utc};
+use crate::times::rfc3339;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::Writer;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::io::Cursor;
+use time::{Duration, OffsetDateTime};
 
 /// WGS 84 semi-major axis in metres.
 const WGS84_A: f64 = 6_378_137.0;
@@ -47,7 +48,7 @@ impl Mapping {
     pub fn event(
         &self,
         message: &Map<String, Value>,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<CotEvent, CotError> {
         let uid = self
             .uid
@@ -104,14 +105,14 @@ impl Mapping {
 /// Turn one published record (the JSON of a packet with its decoded `message`)
 /// into the JSON of a [`CotEvent`] created now.
 pub fn record_to_cot(mapping: &Mapping, record_json: &str) -> Result<String, CotError> {
-    record_to_cot_at(mapping, record_json, Utc::now())
+    record_to_cot_at(mapping, record_json, OffsetDateTime::now_utc())
 }
 
 /// [`record_to_cot`] with the creation time given.
 pub fn record_to_cot_at(
     mapping: &Mapping,
     record_json: &str,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<String, CotError> {
     let record: Value = serde_json::from_str(record_json)?;
     let message = record
@@ -123,9 +124,9 @@ pub fn record_to_cot_at(
 }
 
 /// The `time`, `start` and `stale` attributes for an event created at `now`.
-pub fn event_times(now: DateTime<Utc>, stale_minutes: u32) -> (String, String, String) {
-    let time = now.to_rfc3339();
-    let stale = (now + Duration::minutes(i64::from(stale_minutes))).to_rfc3339();
+pub fn event_times(now: OffsetDateTime, stale_minutes: u32) -> (String, String, String) {
+    let time = rfc3339(now);
+    let stale = rfc3339(now + Duration::minutes(i64::from(stale_minutes)));
     (time.clone(), time, stale)
 }
 
@@ -257,8 +258,8 @@ fn number(message: &Map<String, Value>, field: &str) -> Result<f64, CotError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use serde_json::json;
+    use time::macros::datetime;
 
     /// ECEF coordinates of a point 300 m above the ellipsoid at 48.8584 N,
     /// 2.2945 E.
@@ -281,8 +282,8 @@ mod tests {
         value.as_object().unwrap().clone()
     }
 
-    fn noon() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap()
+    fn noon() -> OffsetDateTime {
+        datetime!(2026-03-04 12:00:00 UTC)
     }
 
     #[test]
@@ -345,8 +346,8 @@ mod tests {
         assert_eq!(at(1).0, "2026-03-04T12:00:00.000000001+00:00");
     }
 
-    fn noon_plus_nanos(nanos: u32) -> DateTime<Utc> {
-        Utc.timestamp_opt(1_772_625_600, nanos).unwrap()
+    fn noon_plus_nanos(nanos: u32) -> OffsetDateTime {
+        noon() + Duration::nanoseconds(i64::from(nanos))
     }
 
     /// The textbook forward conversion, written out here so the function
