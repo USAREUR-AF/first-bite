@@ -7,7 +7,15 @@ publish.workspace = true
 description = "reads and writes pcap and pcapng capture files one record at a time, and copies them byte for byte"
 
 [dependencies]
+# gzip (RFC 1952) through miniz_oxide, pure Rust, already in the tree.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# The LZ4 frame format, with the decoder built without `unsafe`. 0.14 is past
+# RUSTSEC-2026-0041, which is about the block API in any case.
+lz4_flex = { version = "0.14.2", default-features = false, features = ["frame", "safe-decode", "safe-encode", "checked-decode", "std"] }
 # The slice parsers only (PcapParser, PcapNgParser): capfile does its own
 # framing and reading, so the crate's streaming readers are not used.
 pcap-file = "=3.0.0"
+# Zstandard (RFC 8878) in pure Rust; `hash` calculates frame content
+# checksums, which compression.rs compares with the stored ones.
+ruzstd = { version = "0.9.1", default-features = false, features = ["hash", "std"] }
 thiserror.workspace = true

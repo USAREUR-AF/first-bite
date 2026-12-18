@@ -52,6 +52,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "read_compressed"
+path = "fuzz_targets/read_compressed.rs"
+test = false
+doc = false
+bench = false
+
 # Debug assertions and overflow checks stay on in the optimised fuzz build, so
 # an arithmetic overflow is a crash and not a silent wrap.
 [profile.release]
