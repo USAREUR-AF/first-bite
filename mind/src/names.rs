@@ -220,17 +220,17 @@ mod tests {
     fn the_smallest_block_names_the_vendor() {
         let mut names = Names::default();
         for (block, vendor) in [
-            ("0050C2", "Registry"),
-            ("0050C2A", "Medium"),
-            ("0050C2ABC", "Small"),
+            ("00005E", "Registry"),
+            ("00005E0", "Medium"),
+            ("00005E005", "Small"),
         ] {
             names.vendors.insert(block.into(), vendor.into());
         }
-        let vendor = |text: &str| names.vendor(parse_mac(text).unwrap());
-        assert_eq!(vendor("00:50:c2:ab:cd:ef").as_deref(), Some("Small"));
-        assert_eq!(vendor("00:50:c2:ab:d0:00").as_deref(), Some("Medium"));
-        assert_eq!(vendor("00:50:c2:00:00:01").as_deref(), Some("Registry"));
-        assert_eq!(vendor("00:50:c3:00:00:01"), None);
+        let vendor = |last: [u8; 3]| names.vendor([0, 0, 0x5E, last[0], last[1], last[2]]);
+        assert_eq!(vendor([0x00, 0x53, 0x01]).as_deref(), Some("Small"));
+        assert_eq!(vendor([0x00, 0x60, 0x01]).as_deref(), Some("Medium"));
+        assert_eq!(vendor([0x10, 0x00, 0x01]).as_deref(), Some("Registry"));
+        assert_eq!(names.vendor([0, 0, 0x5F, 0, 0x53, 1]), None);
         names.vendors.insert("020000".into(), "Nobody".into());
         assert_eq!(names.vendor([2, 0, 0, 0, 0, 1]), None);
     }

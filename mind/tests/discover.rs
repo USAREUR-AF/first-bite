@@ -382,7 +382,7 @@ fn addresses_are_named_from_files() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let expected = serde_json::json!([
         {"address": "192.0.2.9", "name": "collector"},
-        {"address": "02:11:22:33:44:55", "name": "sensor-nic"},
+        {"address": SRC_MAC.map(|b| format!("{b:02x}")).join(":"), "name": "sensor-nic"},
     ]);
     assert_eq!(report["names"], expected);
 
