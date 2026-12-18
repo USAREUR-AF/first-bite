@@ -60,7 +60,7 @@ quick-xml = "0.42"
 rcgen = "0.14"
 # `-no-provider`: reqwest brings no crypto library of its own; the TLS
 # configuration it is handed carries the process's one provider.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-manual-roots-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls-no-provider"] }
 # The one TLS library and, through `aws_lc_rs`, the one crypto provider.
 rustls = { version = "0.23.22", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
