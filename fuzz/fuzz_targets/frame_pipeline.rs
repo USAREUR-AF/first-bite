@@ -60,6 +60,7 @@ fuzz_target!(|data: &[u8]| {
         timestamp: UNIX_EPOCH,
         link,
         data: frame,
+        original_len: frame.len() as u32,
         interface: None,
     };
     if let Ok(record) = pipeline.process(&frame) {
