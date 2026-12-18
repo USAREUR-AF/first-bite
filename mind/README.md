@@ -119,6 +119,7 @@ protocol headers if asked; the code is
 | [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
 | [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |
 | [`src/cap/merge.rs`](src/cap/merge.rs) | `mind cap merge` and `mind cap reorder` |
+| [`src/cap/files.rs`](src/cap/files.rs) | `mind cap files`: the files of a ring capture |
 | [`src/cap/import.rs`](src/cap/import.rs), [`hexdump.rs`](src/cap/hexdump.rs), [`time_format.rs`](src/cap/time_format.rs) | `mind cap import`: a capture file from a hex dump |
 | [`src/cap/pattern.rs`](src/cap/pattern.rs) | its regular expression mode |
 | [`src/cap/headers.rs`](src/cap/headers.rs) | the dummy Ethernet, IP, UDP, TCP and SCTP headers of `mind cap import` |

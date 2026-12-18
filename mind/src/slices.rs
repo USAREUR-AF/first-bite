@@ -429,7 +429,7 @@ impl Drop for SliceWriter {
 }
 
 /// The endings of finished slices, in every format.
-const ENDINGS: [&str; 8] = [
+pub(crate) const ENDINGS: [&str; 8] = [
     ".pcap",
     ".pcap.gz",
     ".pcap.zst",
@@ -458,7 +458,7 @@ pub fn finished_slices(dir: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
 
 /// Whether `rest`, a file name after its prefix, is a slice's:
 /// `20260304T120000Z-000001.pcap`, or with another ending.
-fn is_slice(rest: &str) -> bool {
+pub(crate) fn is_slice(rest: &str) -> bool {
     let digits = |s: &str, at_least| s.len() >= at_least && s.bytes().all(|b| b.is_ascii_digit());
     let parts = || {
         let (time, rest) = rest.split_once("Z-")?;
