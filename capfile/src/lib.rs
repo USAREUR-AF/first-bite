@@ -24,10 +24,12 @@ pub use pcap_file;
 
 mod annotations;
 mod compression;
+mod convert;
 mod edit;
 mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
 pub use compression::{decompress, CompressedWriter, Compression};
+pub use convert::{ToPcap, ToPcapNg};
 pub use edit::{Packet, PacketEdit, Tracker};
 pub use summary::{InterfaceSummary, Summary};
 
@@ -336,20 +338,7 @@ impl<R: Read> Reader<R> {
                 *slot = Some(parser);
                 view
             }
-            State::PcapNg(Some(parser)) => {
-                let (rest, raw) = parser
-                    .next_raw_block(&bytes)
-                    .map_err(|e| malformed(offset, e))?;
-                debug_assert!(rest.is_empty());
-                let block_type = raw.type_;
-                match raw.try_into_block(parser.state()) {
-                    Ok(block) => View::Block(block.into_owned()),
-                    Err(e) => View::Unparsed {
-                        block_type,
-                        reason: error_chain(&e),
-                    },
-                }
-            }
+            State::PcapNg(Some(parser)) => parsed_block(parser, &bytes, offset)?,
             State::Pcap(_) => unreachable!("pcapng blocks are read from pcapng files only"),
         };
         Ok(Some(Record {
@@ -438,6 +427,27 @@ impl<W: Write> Writer<W> {
     pub fn into_inner(self) -> W {
         self.dst
     }
+}
+
+/// The view of the one block in `bytes`, at `offset` in its file. A section
+/// header or interface description also updates the parser's state.
+pub(crate) fn parsed_block(
+    parser: &mut PcapNgParser,
+    bytes: &[u8],
+    offset: u64,
+) -> Result<View, Error> {
+    let (rest, raw) = parser
+        .next_raw_block(bytes)
+        .map_err(|e| malformed(offset, e))?;
+    debug_assert!(rest.is_empty());
+    let block_type = raw.type_;
+    Ok(match raw.try_into_block(parser.state()) {
+        Ok(block) => View::Block(block.into_owned()),
+        Err(e) => View::Unparsed {
+            block_type,
+            reason: error_chain(&e),
+        },
+    })
 }
 
 /// Fills `buf` from `src`; returns how many bytes it got, fewer only at the

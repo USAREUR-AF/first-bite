@@ -300,9 +300,9 @@ still reported, and the exit status is 1.
 
 `mind cap edit` copies a capture file with changes, as the editcap manual
 page describes them. Packets keep their bytes and options unless an option
-changes them, and the output has the input's format. An option that can change
-how long a pcapng section is writes the section length as "not given" (-1). The
-output may not be the input file.
+changes them, and the output has the input's format unless `--format` names
+another. An option that can change how long a pcapng section is writes the
+section length as "not given" (-1). The output may not be the input file.
 
 ```bash
 mind cap edit in.pcapng out.pcapng 4 10-20              # drop packets 4 and 10 to 20
@@ -310,6 +310,7 @@ mind cap edit in.pcapng out.pcapng --keep 10-20         # keep only those
 mind cap edit in.pcapng out.pcapng --from 2026-03-04T12:00:00Z --before 2026-03-04T13:00:00Z
 mind cap edit in.pcapng out.pcapng --snaplen 96 --compress zstd
 mind cap edit in.pcapng out.pcapng --comment "7:first retransmission"
+mind cap edit in.pcapng out.pcap --format pcap          # for a tool that reads only pcap
 mind cap edit in.pcapng out.pcapng --split-seconds 3600 # out_00000_<UTC time>.pcapng, ...
 ```
 
@@ -325,6 +326,7 @@ mind cap edit in.pcapng out.pcapng --split-seconds 3600 # out_00000_<UTC time>.p
 | `--strict-order` | put packets in time order: an early packet gets the previous time plus the value; a negative value spaces every packet that far apart |
 | `--set-time N:TIME` | set packet N's time |
 | `--link-type` | write a LINKTYPE number or name in the headers; the packets are not changed |
+| `--format` | write `pcap` (times in microseconds), `pcap-nano` (nanoseconds) or `pcapng`. pcap holds packets of one link type and nothing else: comments, names and other options are left out, and a packet without a time or of a second link type is an error |
 | `--split-packets`, `--split-seconds` | a new file every N packets, or every interval from the first packet |
 | `--compress` | `gzip`, `zstd` or `lz4` |
 
