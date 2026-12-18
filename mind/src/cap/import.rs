@@ -70,6 +70,10 @@ pub fn run(opt: &CapImportOpt) -> Result<(), String> {
                     eprintln!("mind cap import: {name}: line {line}: the offset is {offset} and the packet has {expected} bytes so far; the packet is left out");
                     broken += 1;
                 }
+                Found::Stray { line, offset } => {
+                    eprintln!("mind cap import: {name}: line {line}: bytes at offset {offset} before an offset zero; they are left out, up to the next offset zero");
+                    broken += 1;
+                }
             }
         }
         if last {
@@ -85,7 +89,7 @@ pub fn run(opt: &CapImportOpt) -> Result<(), String> {
     }
     match broken {
         0 => Ok(()),
-        n => Err(format!("{name}: {n} packets were left out")),
+        n => Err(format!("{name}: bytes were left out in {n} places")),
     }
 }
 

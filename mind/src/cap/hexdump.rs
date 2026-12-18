@@ -4,7 +4,8 @@
 //! zero starts a packet, and each later offset must be the number of bytes
 //! the packet has so far. Text before the offset and after the bytes is
 //! ignored, as are lines that start with `#`. The lines between two packets
-//! may hold the next packet's direction, `I` or `O`, and time.
+//! may hold the next packet's direction, `I` or `O`, and time, and so may the
+//! text before its offset. Bytes that belong to no packet are reported.
 
 use std::time::Duration;
 
@@ -50,6 +51,12 @@ pub enum Found {
         offset: u64,
         expected: u64,
     },
+    /// A line of bytes at an offset other than zero where no packet is open.
+    /// Given once, until the next offset zero.
+    Stray {
+        line: u64,
+        offset: u64,
+    },
 }
 
 type Before = (Option<Direction>, Option<Duration>);
@@ -57,9 +64,13 @@ type Before = (Option<Direction>, Option<Duration>);
 pub struct HexDump {
     rules: Rules,
     line: u64,
-    /// The first direction and time in the text since the last packet.
+    /// The first direction and the first time in the text since the last packet.
     before: Before,
     current: Option<Current>,
+    /// Bytes left out have been reported, up to the next offset zero.
+    reported: bool,
+    /// The last line that is not blank, if it is one offset alone.
+    number: Option<(u64, u64)>,
 }
 
 struct Current {
@@ -78,6 +89,8 @@ impl HexDump {
             line: 0,
             before: (None, None),
             current: None,
+            reported: false,
+            number: None,
         }
     }
 
@@ -101,55 +114,119 @@ impl HexDump {
             return;
         }
 
+        let last_number = self.number.take();
+        if text.trim().is_empty() {
+            self.number = last_number;
+            return;
+        }
         let expected = self.current.as_ref().map(Current::len);
-        let Some((before, offset, after)) = self.offset(text) else {
-            return self.other(text);
-        };
-        let bytes = self.bytes(after);
-        match expected {
-            Some(e) if e == offset && offset > 0 => self.extend(&bytes, found),
-            // An offset alone is the end of a packet if it fits, and
-            // otherwise some number in the text.
-            _ if bytes.is_empty() => self.other(text),
-            _ if offset == 0 => {
+        let plain = self.offset(text);
+        let bytes = plain.map_or_else(Vec::new, |(_, _, after)| self.bytes(after));
+        if plain.is_some_and(|(_, offset, _)| offset > 0 && Some(offset) == expected) {
+            self.extend(&bytes, found);
+            if bytes.is_empty() {
+                self.end(found);
+            }
+            return;
+        }
+
+        // A time may be all digits, so it is read before an offset is looked
+        // for in the text after it, unless the packet has its time already.
+        let (direction, time, rest) = self.direction_and_time(text);
+        let found_one = direction.is_some() || time.is_some();
+        if found_one && (time.is_none() || self.before.1.is_none()) {
+            if let Some((_, offset, after)) = self.offset(rest) {
+                let bytes = self.bytes(after);
+                if !bytes.is_empty() {
+                    if offset == 0 {
+                        self.end(found);
+                        self.note(direction, time);
+                        self.start();
+                        self.extend(&bytes, found);
+                    } else {
+                        self.note(direction, time);
+                        self.stray(offset, found);
+                    }
+                    return;
+                }
+            }
+        }
+
+        match plain {
+            Some((before, 0, _)) if !bytes.is_empty() => {
                 self.end(found);
                 self.other(before);
                 self.start();
                 self.extend(&bytes, found);
             }
-            // A line of text with a time in it can look like a wrong offset.
-            _ if self.is_preamble(text) => self.other(text),
-            Some(expected) => {
-                found.push(Found::Broken {
-                    line: self.line,
-                    offset,
-                    expected,
-                });
-                self.current = None;
-                self.before = (None, None);
+            // Not a line that is only a time, such as 2026 03 04.
+            Some((_, offset, _)) if !bytes.is_empty() && !(found_one && rest.trim().is_empty()) => {
+                match expected {
+                    Some(expected) => {
+                        self.broken(self.line, offset, expected, found);
+                        self.before = (None, None);
+                    }
+                    None => self.stray(offset, found),
+                }
             }
-            None => self.other(text),
+            _ => {
+                if let Some((_, offset, _)) = plain {
+                    if !found_one && text.split_whitespace().count() == 1 {
+                        self.number = Some((self.line, offset));
+                    }
+                }
+                self.other(text);
+            }
         }
     }
 
-    /// Gives out the last packet.
+    /// Gives out the last packet. The last line of a dump can be the offset
+    /// of its end; a packet with fewer bytes than that is broken.
     pub fn finish(&mut self, found: &mut Vec<Found>) {
-        self.end(found);
+        match (self.number, self.current.as_ref().map(Current::len)) {
+            (Some((line, offset)), Some(len)) if offset > len => {
+                self.broken(line, offset, len, found);
+            }
+            _ => self.end(found),
+        }
+    }
+
+    fn broken(&mut self, line: u64, offset: u64, expected: u64, found: &mut Vec<Found>) {
+        found.push(Found::Broken {
+            line,
+            offset,
+            expected,
+        });
+        self.current = None;
+        self.reported = true;
+    }
+
+    fn stray(&mut self, offset: u64, found: &mut Vec<Found>) {
+        if !self.reported {
+            found.push(Found::Stray {
+                line: self.line,
+                offset,
+            });
+            self.reported = true;
+        }
     }
 
     fn other(&mut self, text: &str) {
-        if self.before == (None, None) {
-            self.before = self.direction_and_time(text);
-        }
+        let (direction, time, _) = self.direction_and_time(text);
+        self.note(direction, time);
     }
 
-    fn is_preamble(&self, text: &str) -> bool {
-        self.direction_and_time(text) != (None, None)
+    fn note(&mut self, direction: Option<Direction>, time: Option<Duration>) {
+        self.before.0 = self.before.0.or(direction);
+        self.before.1 = self.before.1.or(time);
     }
 
     /// The direction and time a line starts with, where the rules say there
-    /// may be one.
-    fn direction_and_time(&self, text: &str) -> Before {
+    /// may be one, and the text after them.
+    fn direction_and_time<'a>(
+        &self,
+        text: &'a str,
+    ) -> (Option<Direction>, Option<Duration>, &'a str) {
         let mut text = text.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
         let mut direction = None;
         if self.rules.direction {
@@ -163,12 +240,15 @@ impl HexDump {
                 text = rest.trim_start();
             }
         }
-        let time = self.rules.time.as_ref().and_then(|f| f.read(text));
-        (direction, time)
+        match self.rules.time.as_ref().and_then(|f| f.read(text)) {
+            Some((time, rest)) => (direction, Some(time), rest),
+            None => (direction, None, text),
+        }
     }
 
     fn start(&mut self) {
         let (direction, time) = std::mem::take(&mut self.before);
+        self.reported = false;
         self.current = Some(Current {
             data: Vec::new(),
             given: 0,
@@ -439,5 +519,96 @@ mod tests {
         let found = read(r, "2026 03 04\n0000 01\n2026 03 05\n0000 02\n");
         assert_eq!(found.len(), 2);
         assert!(matches!(&found[1], Found::Packet(p) if p.data == [2] && p.time.is_some()));
+    }
+
+    /// Packets as their bytes; a broken or stray line as "line/offset".
+    fn brief(rules: Rules, text: &str) -> Vec<Result<Vec<u8>, String>> {
+        read(rules, text)
+            .into_iter()
+            .map(|f| match f {
+                Found::Packet(p) => Ok(p.data),
+                Found::Broken { line, offset, .. } => Err(format!("broken {line}/{offset}")),
+                Found::Stray { line, offset } => Err(format!("stray {line}/{offset}")),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bytes_before_an_offset_zero_are_reported_once() {
+        let text = "0010 01 02\n0012 03\n0000 04\n0001\n0005 06\n0000 07\n";
+        assert_eq!(
+            brief(rules(), text),
+            [
+                Err("stray 1/16".into()),
+                Ok(vec![4]),
+                Err("stray 5/5".into()),
+                Ok(vec![7])
+            ]
+        );
+    }
+
+    #[test]
+    fn text_after_a_finished_packet_does_not_drop_it() {
+        let text = "0000 01\n0001\nframe 200 10 bytes\n0000 02\n";
+        assert_eq!(
+            brief(rules(), text),
+            [Ok(vec![1]), Err("stray 3/512".into()), Ok(vec![2])]
+        );
+    }
+
+    #[test]
+    fn a_last_offset_past_the_bytes_breaks_the_packet() {
+        assert_eq!(
+            brief(rules(), "0000 01 02\n0020\n\n"),
+            [Err("broken 2/32".into())]
+        );
+        // Elsewhere, and where it is smaller, it is a number in the text.
+        assert_eq!(
+            brief(rules(), "0000 01 02\n0020\nmore\n0000 03 04\n001\n"),
+            [Ok(vec![1, 2]), Ok(vec![3, 4])]
+        );
+    }
+
+    #[test]
+    fn a_time_of_digits_on_the_line_of_the_packet_is_not_its_offset() {
+        let timed = |format: &str| Rules {
+            direction: true,
+            time: Some(TimeFormat::new(format, Duration::ZERO).unwrap()),
+            ..rules()
+        };
+        let seconds = |format: &str, text: &str| -> Vec<(Vec<u8>, Option<u64>)> {
+            read(timed(format), text)
+                .into_iter()
+                .map(|f| match f {
+                    Found::Packet(p) => (p.data, p.time.map(|t| t.as_secs())),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            seconds(
+                "%H%M%S",
+                "000010 0000 01 02 03\n0003 04 05\nI 000011 0000 06\nO\n000012 0000 07\n"
+            ),
+            [
+                (vec![1, 2, 3, 4, 5], Some(10)),
+                (vec![6], Some(11)),
+                (vec![7], Some(12))
+            ]
+        );
+        assert_eq!(
+            seconds("%Y%m%d", "19700102 0000 01 02 03\n"),
+            [(vec![1, 2, 3], Some(86_400))]
+        );
+        // A time on the line before: the offset zero is then no time.
+        assert_eq!(
+            seconds("%H%M", "0001\n0000 0000 01\n0003 02\n"),
+            [(vec![0, 0, 1, 2], Some(60))]
+        );
+        // Bytes at a wrong offset behind a time are not passed over.
+        assert_eq!(
+            brief(timed("%H%M%S"), "0000 01\n000010 0020 02 03\n"),
+            [Err("stray 2/32".into()), Ok(vec![1])]
+        );
     }
 }

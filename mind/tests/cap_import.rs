@@ -167,3 +167,20 @@ fn what_cannot_be_used_is_refused() {
     let err = refused(&["import", &input, &out, "-l", "70000"]);
     assert!(err.contains("16 bits"), "{err}");
 }
+
+#[test]
+fn bytes_that_are_in_no_packet_fail_the_import() {
+    let d = Dir::new("stray");
+    let out = d.path("out.pcapng");
+    let input = d.file("dump.txt", b"0010 01 02 03 04\n0014 05 06\n");
+    let err = refused(&["import", &input, &out]);
+    assert!(err.contains("line 1: bytes at offset 16"), "{err}");
+    assert_eq!(err.matches(" bytes at offset ").count(), 1, "{err}");
+
+    let timed = b"120000 0000 01 02 03\n0003 04 05\n120001 0000 06 07\n";
+    let input = d.file("timed.txt", timed);
+    cap(&["import", &input, &out, "-t", "%H%M%S"]);
+    assert_eq!(info(&out)["packets"], 2);
+    assert_eq!(info(&out)["captured_bytes"], 7);
+    assert_eq!(info(&out)["duration_seconds"], 1.0);
+}

@@ -176,8 +176,9 @@ pub enum CapAction {
     /// Write a capture file from a hex dump, such as od -Ax -tx1 -v gives.
     /// Each line is an offset and bytes, and offset zero starts a packet.
     /// Text before the offset and after the bytes is ignored, and so are
-    /// lines that start with #. A packet with a wrong offset is reported and
-    /// left out, and the exit status is then 1.
+    /// lines that start with #. A packet with a wrong offset, and bytes before
+    /// the first offset zero, are reported and left out, and the exit status
+    /// is then 1.
     Import(CapImportOpt),
 }
 

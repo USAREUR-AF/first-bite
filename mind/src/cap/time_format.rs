@@ -100,8 +100,9 @@ impl TimeFormat {
         })
     }
 
-    /// The time `text` starts with, if it starts with one.
-    pub fn read(&self, text: &str) -> Option<Duration> {
+    /// The time `text` starts with, if it starts with one, and the text
+    /// after it.
+    pub fn read<'a>(&self, text: &'a str) -> Option<(Duration, &'a str)> {
         match &self.format {
             Format::Iso => {
                 // The date and time may have a space between them.
@@ -113,14 +114,15 @@ impl TimeFormat {
                     .take(2);
                 ends.find_map(|end| {
                     let word = &text[..end];
-                    word.contains('-').then(|| parse_time(word).ok())?
+                    let time = word.contains('-').then(|| parse_time(word).ok())??;
+                    Some((time, &text[end..]))
                 })
             }
             Format::Parts(parts) => self.parts(parts, text),
         }
     }
 
-    fn parts(&self, parts: &[Part], mut text: &str) -> Option<Duration> {
+    fn parts<'a>(&self, parts: &[Part], mut text: &'a str) -> Option<(Duration, &'a str)> {
         let now = i64::try_from(self.now.as_secs()).ok()?;
         let (mut year, month, day) = civil_from_days(now.div_euclid(86_400));
         let (mut month, mut day) = (i64::from(month), i64::from(day));
@@ -188,7 +190,7 @@ impl TimeFormat {
                     - zone
             }
         };
-        Some(Duration::new(u64::try_from(seconds).ok()?, nanos))
+        Some((Duration::new(u64::try_from(seconds).ok()?, nanos), text))
     }
 }
 
@@ -230,7 +232,7 @@ mod tests {
     const NOW: Duration = Duration::from_secs(1_772_627_696);
 
     fn read(format: &str, text: &str) -> Option<(u64, u32)> {
-        let t = TimeFormat::new(format, NOW).expect(format).read(text)?;
+        let (t, _) = TimeFormat::new(format, NOW).expect(format).read(text)?;
         Some((t.as_secs(), t.subsec_nanos()))
     }
 

@@ -358,6 +358,7 @@ starts a packet.
 
 ```bash
 od -Ax -tx1 -v frame.bin | mind cap import - out.pcapng
+xxd frame.bin | mind cap import - out.pcapng -a         # xxd adds an ASCII column
 mind cap import dump.txt out.pcapng -D -t ISO           # "I 2026-03-04T12:00:00Z" before a packet
 mind cap import dump.txt out.pcap --format pcap -l RAW -a
 ```
@@ -372,8 +373,8 @@ mind cap import dump.txt out.pcap --format pcap -l RAW -a
 | `-l`, `-m`, `-N` | the link type, the longest packet, and the interface's name |
 | `--format`, `--compress` | as for `mind cap merge` |
 
-A packet with a wrong offset is reported and left out, and the exit status is
-then 1. Dummy Ethernet, IP, UDP, TCP and SCTP headers and the regular
+A packet with a wrong offset, and bytes before the first offset zero, are
+reported and left out, and the exit status is then 1. Dummy Ethernet, IP, UDP, TCP and SCTP headers and the regular
 expression mode of text2pcap are not built.
 
 ## Write a dictionary
