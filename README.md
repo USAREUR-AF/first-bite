@@ -275,6 +275,29 @@ The usual next step is a dictionary for the flow that carries the sensor's
 messages ([Write a dictionary](#write-a-dictionary)), or the pack it names. To keep recording while you work, run a tap
 ([`deployment/tap`](deployment/tap/README.md)).
 
+## What a capture file holds
+
+`mind cap info` reports the facts of capture files, as the capinfos manual
+page describes them. It reads pcap and pcapng, compressed with gzip,
+Zstandard or LZ4 or not, recognised by their first bytes.
+
+```bash
+mind cap info capture.pcapng                     # a report for a person
+mind cap info *.pcap.gz --json                   # one JSON array, raw values
+```
+
+| It reports | Detail |
+|---|---|
+| file | type, compression, size, SHA-256 |
+| packets | count, original and captured bytes, packets cut short of their original length, snaplen |
+| time | earliest and latest packet, duration, byte, bit and packet rates, average packet size, whether every packet is no earlier than the one before |
+| interfaces | per section: link type, snaplen, name, description, packets |
+| comments | capture comments and each packet comment with its packet number |
+| names | IPv4 and IPv6 name resolution records |
+
+A file that cannot be read is reported on standard error; the others are
+still reported, and the exit status is 1.
+
 ## Write a dictionary
 
 Start from [`dictionaries/weather-station`](dictionaries/weather-station) and
