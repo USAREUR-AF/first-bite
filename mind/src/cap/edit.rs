@@ -4,22 +4,18 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use capfile::pcap_file::pcap::PcapTsResolution;
 use capfile::pcap_file::pcapng::Block;
-use capfile::{
-    CompressedWriter, Compression, Format, PacketEdit, Reader, Record, ToPcap, ToPcapNg, Tracker,
-    View, Writer,
-};
+use capfile::{Compression, Format, PacketEdit, Reader, Record, ToPcap, ToPcapNg, Tracker, View};
 use sha2::{Digest, Sha256};
 
+use super::output::{close, compression, create, write_error, Out};
 use super::time::utc_compact;
-use crate::cli::{CapEditOpt, CaptureFormat, CompressKind};
-
-type Out = Writer<CompressedWriter<BufWriter<File>>>;
+use crate::cli::{CapEditOpt, CaptureFormat};
 
 pub fn run(opt: &CapEditOpt) -> Result<(), String> {
     let input = File::open(&opt.input).map_err(|e| format!("{}: {e}", opt.input.display()))?;
@@ -184,26 +180,6 @@ fn changes_section_length(opt: &CapEditOpt) -> bool {
         || split_seconds.is_some()
 }
 
-/// Whether both paths lead to one regular file, through links as well.
-/// False when either does not exist.
-fn same_file(a: &Path, b: &Path) -> bool {
-    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
-        return false;
-    };
-    if !ma.is_file() || !mb.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        (ma.dev(), ma.ino()) == (mb.dev(), mb.ino())
-    }
-    #[cfg(not(unix))]
-    {
-        matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
-    }
-}
-
 /// The output file, or the series of them when the output is split.
 struct Output {
     input: PathBuf,
@@ -227,12 +203,7 @@ impl Output {
         Output {
             input: opt.input.clone(),
             base: opt.output.clone(),
-            compression: match opt.compress {
-                CompressKind::None => Compression::None,
-                CompressKind::Gzip => Compression::Gzip,
-                CompressKind::Zstd => Compression::Zstd,
-                CompressKind::Lz4 => Compression::Lz4,
-            },
+            compression: compression(opt.compress),
             split_packets: opt.split_packets,
             split_seconds: opt.split_seconds,
             writer: None,
@@ -376,31 +347,16 @@ impl Output {
     }
 
     fn open(&mut self, path: &Path) -> Result<(), String> {
-        // Creating the file would empty the input before it has been read.
-        if same_file(&self.input, path) {
-            return Err(format!(
-                "{}: the output is the input file; name another file",
-                path.display()
-            ));
-        }
-        let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.writer = Some(Writer::new(CompressedWriter::new(
-            BufWriter::new(file),
-            self.compression,
-        )));
+        let inputs = std::slice::from_ref(&self.input);
+        self.writer = Some(create(path, inputs, self.compression)?);
         Ok(())
     }
 
     fn close(&mut self) -> Result<(), String> {
-        if let Some(w) = self.writer.take() {
-            let mut file = w
-                .into_inner()
-                .finish()
-                .map_err(|e| write_error(&self.base, e))?;
-            std::io::Write::flush(&mut file)
-                .map_err(|e| format!("{}: {e}", self.base.display()))?;
+        match self.writer.take() {
+            Some(w) => close(w, &self.base),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn finish(mut self) -> Result<(), String> {
@@ -500,10 +456,6 @@ impl Dedup {
         }
         duplicate
     }
-}
-
-fn write_error(path: &Path, e: capfile::Error) -> String {
-    format!("{}: {e}", path.display())
 }
 
 /// `dir/name_NNNNN_YYYYmmddHHMMSS.ext` for `dir/name.ext`; the time is left

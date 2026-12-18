@@ -86,6 +86,12 @@ drop duplicates (`--dedup`, `--dedup-window`, `--dedup-seconds`,
 it (`--compress`). The code is
 [`src/cap/edit.rs`](src/cap/edit.rs).
 
+`mind cap merge -w <outfile> <infile>...` merges capture files by time, or one
+after another with `--append`; `mind cap reorder <infile> <outfile>` puts one
+file's packets in time order. The code is
+[`src/cap/merge.rs`](src/cap/merge.rs); the merging is in
+[`capfile`](../capfile).
+
 ## Frame sources
 
 | Source | Selected by | Reads |
@@ -100,6 +106,8 @@ it (`--compress`). The code is
 |---|---|
 | [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
 | [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |
+| [`src/cap/merge.rs`](src/cap/merge.rs) | `mind cap merge` and `mind cap reorder` |
+| [`src/cap/output.rs`](src/cap/output.rs) | the file these commands write |
 | [`src/cap/time.rs`](src/cap/time.rs) | times on the `mind cap` command line, and in UTC |
 | [`src/cli.rs`](src/cli.rs) | command-line options |
 | [`src/main.rs`](src/main.rs) | start-up: environment file, dictionary, publishers, sinks, the run loop |

@@ -3,9 +3,12 @@
 //! `mind cap info` reports what the capinfos manual page describes for a
 //! capture file, as a long report for a person or as JSON. `mind cap edit`
 //! copies a capture file with the changes the editcap manual page describes
-//! that are built here.
+//! that are built here. `mind cap merge` and `mind cap reorder` follow the
+//! mergecap and reordercap manual pages.
 
 mod edit;
+mod merge;
+mod output;
 pub mod time;
 
 use std::fs::File;
@@ -23,13 +26,19 @@ use time::{link_type_name, utc};
 pub fn run(opt: &CapOpt) -> ExitCode {
     match &opt.action {
         CapAction::Info(info) => run_info(info),
-        CapAction::Edit(opt) => match edit::run(opt) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("mind cap edit: {e}");
-                ExitCode::from(1)
-            }
-        },
+        CapAction::Edit(opt) => done("edit", edit::run(opt)),
+        CapAction::Merge(opt) => done("merge", merge::run_merge(opt)),
+        CapAction::Reorder(opt) => done("reorder", merge::run_reorder(opt)),
+    }
+}
+
+fn done(command: &str, result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("mind cap {command}: {e}");
+            ExitCode::from(1)
+        }
     }
 }
 
