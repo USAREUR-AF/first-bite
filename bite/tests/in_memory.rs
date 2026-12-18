@@ -239,3 +239,26 @@ fn no_files_is_an_empty_dictionary() {
         "no interface found under the files given: expected sub-directories containing metadata.json"
     );
 }
+
+#[test]
+fn a_port_passes_to_the_interface_that_is_kept() {
+    let metadata =
+        r#"{"port": 4000, "message_type": {"start": 0, "stop": 8, "values": {"1": "Ping"}}}"#;
+    let message = r#"{"fields": {}}"#;
+    let mut dictionary = Dictionary::from_files([
+        ("ONE/metadata.json", metadata),
+        ("ONE/messages/Ping.json", message),
+        ("TWO/metadata.json", metadata),
+        ("TWO/messages/Ping.json", message),
+    ])
+    .expect("builds");
+    let name = |d: &Dictionary| d.interface_for_port(4000).map(|i| i.name.clone());
+    assert_eq!(name(&dictionary).as_deref(), Some("ONE"));
+    dictionary.retain(|i| i.name != "ONE");
+    assert_eq!(name(&dictionary).as_deref(), Some("TWO"));
+    assert!(dictionary.interface("ONE").is_none());
+    assert_eq!(dictionary.interface("TWO").unwrap().messages().len(), 1);
+    dictionary.retain(|_| false);
+    assert_eq!(name(&dictionary), None);
+    assert!(dictionary.interfaces().is_empty());
+}

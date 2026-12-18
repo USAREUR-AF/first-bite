@@ -397,6 +397,14 @@ impl Dictionary {
         self.by_name.get(name).map(|&index| &self.interfaces[index])
     }
 
+    /// Keeps only the interfaces `keep` is true for. Packets of the others are
+    /// then like those of an interface the dictionary never had; a port that
+    /// two claimed goes to the one that is left.
+    pub fn retain(&mut self, keep: impl FnMut(&Interface) -> bool) {
+        self.interfaces.retain(keep);
+        (self.by_name, self.by_port) = index(&self.interfaces, |_| ());
+    }
+
     /// The interface carried on a UDP or TCP port.
     pub fn interface_for_port(&self, port: u16) -> Option<&Interface> {
         self.by_port
@@ -547,26 +555,7 @@ fn build(source: Source, root: PathBuf) -> Result<Dictionary, LoadError> {
         return Err(LoadError::Empty { path: root });
     }
 
-    let mut by_name = HashMap::new();
-    let mut by_port = HashMap::new();
-    for (index, interface) in interfaces.iter().enumerate() {
-        by_name.insert(interface.name.clone(), index);
-        if let Some(port) = interface.port {
-            if let Some(&other) = by_port.get(&port) {
-                let other: &Interface = &interfaces[other];
-                issues.push(Issue {
-                    severity: Severity::Error,
-                    location: interface.name.clone(),
-                    message: format!(
-                        "port {port} is already claimed by interface {}; packets on it go to {}",
-                        other.name, other.name
-                    ),
-                });
-            } else {
-                by_port.insert(port, index);
-            }
-        }
-    }
+    let (by_name, by_port) = index(&interfaces, |issue| issues.push(issue));
 
     let vectors = source
         .vectors
@@ -587,6 +576,35 @@ fn build(source: Source, root: PathBuf) -> Result<Dictionary, LoadError> {
         vectors,
         vectors_error: source.vectors_error,
     })
+}
+
+/// Which interface has each name and each port. A port two interfaces claim
+/// goes to the first, and is reported.
+fn index(
+    interfaces: &[Interface],
+    mut report: impl FnMut(Issue),
+) -> (HashMap<String, usize>, HashMap<u16, usize>) {
+    let mut by_name = HashMap::new();
+    let mut by_port = HashMap::new();
+    for (index, interface) in interfaces.iter().enumerate() {
+        by_name.insert(interface.name.clone(), index);
+        if let Some(port) = interface.port {
+            if let Some(&other) = by_port.get(&port) {
+                let other: &Interface = &interfaces[other];
+                report(Issue {
+                    severity: Severity::Error,
+                    location: interface.name.clone(),
+                    message: format!(
+                        "port {port} is already claimed by interface {}; packets on it go to {}",
+                        other.name, other.name
+                    ),
+                });
+            } else {
+                by_port.insert(port, index);
+            }
+        }
+    }
+    (by_name, by_port)
 }
 
 fn build_interface(

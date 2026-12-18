@@ -215,6 +215,7 @@ sudo BITE_DICT_PATH=/path/to/dictionary ./target/release/mind eth0
 | `--pcap-file <file>` | read a pcap or pcapng file, or with `-` standard input, then exit |
 | `--mock` | read Ethernet frames from a UDP socket (`--mock-address`, default `127.0.0.1:12345`) |
 | `--dictionary <dir>` | dictionary directory; overrides `BITE_DICT_PATH` |
+| `--decode <interface>`, `--no-decode <interface>` | decode only these interfaces of the dictionary, or all but these; packets of the others are published undecoded |
 | `--filter <bpf>` | capture filter, for example `"udp port 40100"` |
 | `--no-promiscuous` | capture only frames addressed to this host |
 | `--stats-interval <n>` | log each interface's frame rate and losses every n seconds; default 60, 0 for never. [docs/tap.md](docs/tap.md#knowing-whether-frames-were-lost) |

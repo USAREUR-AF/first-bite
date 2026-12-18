@@ -426,3 +426,54 @@ fn cooked_and_labelled_frames_are_decoded() {
         assert_eq!(records[0].tunnel, None, "{name}");
     }
 }
+
+#[test]
+fn only_the_chosen_interfaces_are_decoded() {
+    use mind::dictionary::{load, Choice};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dictionaries/glasshouse");
+    let names = |only: &[&str], without: &[&str]| {
+        let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let choice = Choice {
+            only: owned(only),
+            without: owned(without),
+        };
+        load(Some(path.clone()), &choice).map(|dictionary| {
+            let dictionary = dictionary.unwrap();
+            let interfaces = dictionary.interfaces().iter();
+            interfaces.map(|i| i.name.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(names(&[], &[]).unwrap(), ["SUPV", "ZONE"]);
+    assert_eq!(names(&["ZONE"], &[]).unwrap(), ["ZONE"]);
+    assert_eq!(names(&[], &["ZONE"]).unwrap(), ["SUPV"]);
+    let error = names(&["ZONES"], &[]).unwrap_err().to_string();
+    assert!(
+        error.contains("no interface \"ZONES\"; it has SUPV, ZONE"),
+        "{error}"
+    );
+
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/weather-station.pcap"
+    );
+    let dictionary = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../dictionaries/weather-station"
+    );
+    for (options, says) in [
+        (&["--decode", "WX"][..], "5 records, 5 decoded"),
+        (&["--no-decode", "WX"], "5 records, 0 decoded"),
+        (&["--decode", "ZX"], "no interface \"ZX\"; it has WX"),
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_mind"))
+            .args(["--pcap-file", example, "--dictionary", dictionary])
+            .args(options)
+            .env_remove("PUBLISHER_CONFIG_PATH")
+            .env_remove("SUBSCRIBER_CONFIG_PATH")
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains(says), "{options:?}: {text}");
+    }
+}
