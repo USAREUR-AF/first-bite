@@ -12,7 +12,7 @@ use mind::slices::{
 use mind::splash::print_splash_screen;
 use mind::{
     CaptureOptions, Decapsulation, Error, FileCapture, FrameSource, LimitedSource, Limits,
-    LiveCapture, MultiCapture, OutputFile, Pipeline, UdpFrames,
+    LiveCapture, LossReport, MultiCapture, OutputFile, Pipeline, UdpFrames,
 };
 use std::path::Path;
 use std::process::ExitCode;
@@ -170,7 +170,6 @@ fn start(opt: Opt) -> Result<bool, StartError> {
             tracker.pace();
         }
     };
-    let stats_interval = (opt.stats_interval > 0).then(|| Duration::from_secs(opt.stats_interval));
     // SIGINT and SIGTERM end the loop cleanly, so the output file is flushed
     // and the final counts are logged when the service is stopped.
     let stop = Arc::new(AtomicBool::new(false));
@@ -189,7 +188,7 @@ fn start(opt: Opt) -> Result<bool, StartError> {
         &pipeline,
         &mut publish,
         output.as_mut(),
-        stats_interval,
+        stats_interval(&opt),
         &stop,
     );
     let elapsed = started.elapsed();
@@ -322,6 +321,11 @@ fn finish_publisher(publisher: Option<SlicePublisher>, drain: Duration) {
     }
 }
 
+/// The time between loss reports; `None` turns them off.
+fn stats_interval(opt: &Opt) -> Option<Duration> {
+    (opt.stats_interval > 0).then(|| Duration::from_secs(opt.stats_interval))
+}
+
 /// `--tap-only`: write and publish pcap slices, nothing else.
 fn tap(opt: &Opt) -> Result<bool, Error> {
     let source = open_source(opt)?;
@@ -338,13 +342,16 @@ fn tap(opt: &Opt) -> Result<bool, Error> {
     {
         let mut tee = TeeSource::new(source, writer);
         info!("tap only: reading from {}", tee.describe());
+        let mut loss = LossReport::new(stats_interval(opt));
         while !stop.load(Ordering::Relaxed) {
+            loss.maybe_report(&mut tee);
             if tee.next_frame()?.is_some() {
                 frames += 1;
             } else if tee.finished() {
                 break;
             }
         }
+        loss.report(&mut tee);
         if let Err(e) = tee.finish() {
             error!("cannot close the last pcap slice: {e}");
         }
@@ -377,6 +384,8 @@ fn open_input(opt: &Opt) -> Result<Box<dyn FrameSource>, Error> {
         buffer_bytes: opt.buffer_mb.saturating_mul(1024 * 1024),
         snaplen: opt.snaplen,
         link_type: opt.link_type,
+        queue_frames: opt.queue_frames as usize,
+        queue_bytes: (opt.queue_mb as usize).saturating_mul(1024 * 1024),
     };
     match opt.device_name.as_slice() {
         [] => Err(Error::NoSource),

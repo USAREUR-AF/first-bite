@@ -165,22 +165,39 @@ pub fn run(
 
 /// Logs capture loss: periodically at info, and at warn whenever the number of
 /// dropped frames has grown since the last report.
-struct LossReport {
+pub struct LossReport {
     interval: Option<Duration>,
     last: Instant,
     dropped_before: u64,
+    /// For each interface the reading its next rate is counted from.
+    counted_from: Option<Vec<Reading>>,
 }
 
+/// The frames an interface had received, and when that was read.
+type Reading = (u64, Option<Instant>);
+
+/// The shortest time a rate is given for: over a shorter one a few frames
+/// would look like many.
+const RATE_TIME: Duration = Duration::from_millis(500);
+
 impl LossReport {
-    fn new(interval: Option<Duration>) -> Self {
+    /// One report each `interval`; `None` for none but those asked for with
+    /// [`LossReport::report`].
+    pub fn new(interval: Option<Duration>) -> Self {
         LossReport {
             interval,
             last: Instant::now(),
             dropped_before: 0,
+            counted_from: None,
         }
     }
 
-    fn maybe_report(&mut self, source: &mut dyn FrameSource) {
+    /// Reports if the interval has passed since the last report. Called for
+    /// each frame; the first call reads the counts the first rate starts at.
+    pub fn maybe_report(&mut self, source: &mut dyn FrameSource) {
+        if self.counted_from.is_none() {
+            self.counted_from = Some(source.stats().iter().map(reading).collect());
+        }
         if self
             .interval
             .is_some_and(|interval| self.last.elapsed() >= interval)
@@ -189,22 +206,14 @@ impl LossReport {
         }
     }
 
-    fn report(&mut self, source: &mut dyn FrameSource) {
+    pub fn report(&mut self, source: &mut dyn FrameSource) {
         self.last = Instant::now();
         let all = source.stats();
-        if all.is_empty() {
-            return;
-        }
         let dropped: u64 = all.iter().map(CaptureStats::dropped).sum();
-        for stats in &all {
-            let line = format!(
-                "capture {}: {} seen by kernel, {} dropped by kernel, {} by interface, {} in queue",
-                stats.device,
-                stats.received,
-                stats.kernel_dropped,
-                stats.interface_dropped,
-                stats.queue_dropped
-            );
+        let from = self.counted_from.get_or_insert_with(Vec::new);
+        from.resize(all.len(), (0, None));
+        for (stats, from) in all.iter().zip(from) {
+            let line = loss_line(stats, from);
             if dropped > self.dropped_before {
                 warn!("{line}");
             } else {
@@ -212,5 +221,87 @@ impl LossReport {
             }
         }
         self.dropped_before = dropped;
+    }
+}
+
+fn reading(stats: &CaptureStats) -> Reading {
+    (stats.received, stats.read_at)
+}
+
+/// The line for one interface. It ends with the rate between the reading
+/// `from` and this one, which then takes its place. With several interfaces
+/// the counts are read once a second by the capture threads, so there may be
+/// no newer reading; the line then has no rate.
+fn loss_line(stats: &CaptureStats, from: &mut Reading) -> String {
+    let mut line = format!(
+        "capture {}: {} seen by kernel, {} dropped by kernel, {} by interface, {} in queue",
+        stats.device,
+        stats.received,
+        stats.kernel_dropped,
+        stats.interface_dropped,
+        stats.queue_dropped
+    );
+    match (from.1, stats.read_at) {
+        (Some(before), Some(now)) => {
+            let time = now.saturating_duration_since(before);
+            if time >= RATE_TIME {
+                let frames = stats.received.saturating_sub(from.0);
+                let rate = frames as f64 / time.as_secs_f64();
+                line.push_str(&format!("; {rate:.0} frames per second"));
+                *from = reading(stats);
+            }
+        }
+        (None, Some(_)) => *from = reading(stats),
+        (_, None) => {}
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COUNTS: &str = " seen by kernel, 1 dropped by kernel, 2 by interface, 3 in queue";
+
+    #[test]
+    fn the_rate_is_between_two_readings_of_the_counters() {
+        let start = Instant::now();
+        let mut from = (0, None);
+        // Read once a second, at 500 frames a second; reported a little
+        // faster, so one report finds no new reading and one finds two.
+        let mut report = |millis: u64, received: u64| {
+            let stats = CaptureStats {
+                device: "tap0".into(),
+                received,
+                kernel_dropped: 1,
+                interface_dropped: 2,
+                queue_dropped: 3,
+                read_at: Some(start + Duration::from_millis(millis)),
+            };
+            let line = loss_line(&stats, &mut from);
+            let counts = format!("capture tap0: {received}{COUNTS}");
+            line.strip_prefix(&counts).expect("the counts").to_string()
+        };
+        assert_eq!(report(0, 100), ""); // where the first rate starts
+        assert_eq!(report(1_000, 600), "; 500 frames per second");
+        assert_eq!(report(1_000, 600), "");
+        assert_eq!(report(3_000, 1_600), "; 500 frames per second");
+        // At shutdown, just after the last line.
+        assert_eq!(report(3_010, 1_605), "");
+        assert_eq!(report(4_000, 2_100), "; 500 frames per second");
+        // A link that went quiet.
+        assert_eq!(report(5_000, 2_100), "; 0 frames per second");
+    }
+
+    #[test]
+    fn counts_that_were_never_read_have_no_rate() {
+        let stats = CaptureStats {
+            device: "tap0".into(),
+            ..CaptureStats::default()
+        };
+        assert!(loss_line(&stats, &mut (0, None)).ends_with("0 in queue"));
+        let mut from = (7, Some(Instant::now()));
+        assert!(loss_line(&stats, &mut from).ends_with("0 in queue"));
+        assert_eq!(from.0, 7);
     }
 }

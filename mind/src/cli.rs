@@ -54,8 +54,8 @@ pub struct Opt {
     pub no_promiscuous: bool,
 
     /// Keep only the first bytes of each frame, for example 128 for the
-    /// headers. A packet that is cut is not decoded. Without this it is
-    /// 65535.
+    /// headers. A packet that is cut is not decoded, and is counted as
+    /// malformed. Without this it is 65535.
     #[arg(short, long, value_name = "BYTES", value_parser = clap::value_parser!(u32).range(1..=262_144), conflicts_with_all = ["pcap_file", "mock"])]
     pub snaplen: Option<u32>,
 
@@ -79,7 +79,8 @@ pub struct Opt {
 
     /// Print the program --filter compiles to, and exit. It is compiled for
     /// the link type of --pcap-file, of --link-type or of the interface
-    /// named, or else for Ethernet.
+    /// named, or else for Ethernet. Its last number but 0 is libpcap's
+    /// default length, not --snaplen.
     #[arg(short = 'd', long, requires = "filter", conflicts_with_all = ["list_interfaces", "list_link_types"])]
     pub print_filter: bool,
 
@@ -88,7 +89,18 @@ pub struct Opt {
     #[arg(long, value_name = "MIB", default_value_t = 32)]
     pub buffer_mb: u32,
 
-    /// Seconds between capture-loss reports in the log; 0 turns them off.
+    /// With several interfaces, the frames that may wait to be decoded. More
+    /// are dropped and counted as lost in the queue. The queue takes its
+    /// memory at the start, about 1 GiB at the largest value.
+    #[arg(long, value_name = "N", default_value_t = 65_536, value_parser = clap::value_parser!(u32).range(1..=16_777_216))]
+    pub queue_frames: u32,
+
+    /// The same limit in MiB of frame data.
+    #[arg(long, value_name = "MIB", default_value_t = 256, value_parser = clap::value_parser!(u32).range(1..=1_048_576))]
+    pub queue_mb: u32,
+
+    /// Seconds between the log lines that give each interface's frame rate
+    /// and losses; 0 turns them off.
     #[arg(long, value_name = "SECONDS", default_value_t = 60)]
     pub stats_interval: u64,
 

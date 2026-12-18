@@ -19,7 +19,7 @@ exists).
 | Boundary | Trust | What the design does | Status |
 |---|---|---|---|
 | The tapped network to `mind` | hostile: any host on the link chooses the bytes of every frame | Frames are parsed by `etherparse` and the decoder in safe Rust; first-party code has no `unsafe`. A malformed frame is counted and dropped. A field beyond the payload decodes to `null`. Decoding one packet costs at most the fields of one message (4,096). Random and truncated payloads are decoded in `bite/tests/robustness.rs` | built |
-| | | With two or more interfaces, frames wait in a queue bounded at 65,536 frames and 256 MiB; a frame that does not fit is dropped and counted | built |
+| | | With two or more interfaces, frames wait in a queue bounded at 65,536 frames and 256 MiB, unless `--queue-frames` and `--queue-mb` set other bounds; a frame that does not fit is dropped and counted | built |
 | | | The process holds only the two capture capabilities, as an unprivileged user, under the systemd sandbox in `deployment/first-bite.service` (`NoNewPrivileges`, `ProtectSystem=strict`, restricted address families, no devices) | built |
 | | | Packet content reaches the log only as JSON, and the logger writes control characters as escapes, so a packet cannot forge a log line | built |
 | Dictionary files to the decoder | supplied by the operator, possibly received from someone else; in the browser, any file a visitor is handed | Limits in `bite/src/limits.rs`: 4 MiB per file, 10,000 files, 4,096 fields per message, 65,536 entries per `values` object, fields within the first 65,535 bytes of a payload, JSON nesting of 128. Anything over a limit is reported and left out. `bite/tests/hostile_dictionary.rs` loads adversarial and damaged dictionaries | built |
