@@ -20,6 +20,9 @@ use pcap_file::Endianness;
 
 pub use pcap_file;
 
+mod annotations;
+pub use annotations::{Address, NameRecord, ProcessThread};
+
 /// The two capture file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -67,6 +70,12 @@ pub enum Error {
     OtherFormat,
     #[error("a pcap file has one file header, and it has been written")]
     SecondPcapHeader,
+    #[error("the record has no option list: only pcapng section headers, interfaces, packets, interface statistics and name resolution blocks have one")]
+    NoOptions,
+    #[error("the block is in the other byte order from the section it is written into")]
+    OtherByteOrder,
+    #[error("cannot encode: {0}")]
+    Unencodable(String),
 }
 
 /// What a record holds, parsed.
@@ -88,13 +97,15 @@ pub enum View {
 /// One record of a capture file: its bytes, where it starts, and its view.
 #[derive(Debug, Clone)]
 pub struct Record {
-    offset: u64,
-    bytes: Vec<u8>,
-    view: View,
+    pub(crate) offset: u64,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) view: View,
+    pub(crate) endianness: Endianness,
 }
 
 impl Record {
-    /// The byte at which the record starts in the file it was read from.
+    /// The byte at which the record starts in the file it was read from;
+    /// 0 for a record built rather than read.
     pub fn offset(&self) -> u64 {
         self.offset
     }
@@ -106,6 +117,12 @@ impl Record {
 
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    /// The byte order of the record: that of the pcap file, or of the
+    /// pcapng section the block belongs to.
+    pub fn endianness(&self) -> Endianness {
+        self.endianness
     }
 
     pub fn format(&self) -> Format {
@@ -210,12 +227,13 @@ impl<R: Read> Reader<R> {
             return Err(Error::Truncated { offset });
         }
         let (_, parser) = PcapParser::new(&bytes).map_err(|e| malformed(offset, e))?;
-        let view = View::PcapHeader(parser.header());
+        let header = parser.header();
         self.state = State::Pcap(Some(parser));
         Ok(Record {
             offset,
             bytes,
-            view,
+            view: View::PcapHeader(header),
+            endianness: header.endianness,
         })
     }
 
@@ -245,6 +263,7 @@ impl<R: Read> Reader<R> {
             offset,
             bytes,
             view,
+            endianness,
         }))
     }
 
@@ -321,6 +340,7 @@ impl<R: Read> Reader<R> {
             offset,
             bytes,
             view,
+            endianness,
         }))
     }
 
@@ -363,15 +383,21 @@ impl<R: Read> Iterator for Reader<R> {
 }
 
 /// Writes records as they were read. The first record names the format;
-/// pcapng may open further sections, pcap has one file header.
+/// pcapng may open further sections, pcap has one file header, and a pcapng
+/// block must be in the byte order of the section it is written into.
 pub struct Writer<W> {
     dst: W,
     format: Option<Format>,
+    section: Option<Endianness>,
 }
 
 impl<W: Write> Writer<W> {
     pub fn new(dst: W) -> Self {
-        Writer { dst, format: None }
+        Writer {
+            dst,
+            format: None,
+            section: None,
+        }
     }
 
     pub fn write(&mut self, record: &Record) -> Result<(), Error> {
@@ -381,6 +407,13 @@ impl<W: Write> Writer<W> {
             Some(f) if f != record.format() => return Err(Error::OtherFormat),
             Some(Format::Pcap) if record.is_header() => return Err(Error::SecondPcapHeader),
             Some(_) => {}
+        }
+        if record.format() == Format::PcapNg {
+            if record.is_header() {
+                self.section = Some(record.endianness);
+            } else if self.section != Some(record.endianness) {
+                return Err(Error::OtherByteOrder);
+            }
         }
         self.dst.write_all(&record.bytes)?;
         Ok(())
@@ -406,7 +439,7 @@ fn read_full<R: Read>(src: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     Ok(got)
 }
 
-fn u32_at(bytes: &[u8], at: usize, endianness: Endianness) -> u32 {
+pub(crate) fn u32_at(bytes: &[u8], at: usize, endianness: Endianness) -> u32 {
     let b = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
     match endianness {
         Endianness::Big => u32::from_be_bytes(b),
@@ -423,7 +456,7 @@ fn malformed(offset: u64, e: impl std::error::Error) -> Error {
 
 /// The error and each of its sources, joined: `pcap-file` puts the detail in
 /// the sources.
-fn error_chain(e: &dyn std::error::Error) -> String {
+pub(crate) fn error_chain(e: &dyn std::error::Error) -> String {
     let mut text = e.to_string();
     let mut source = e.source();
     while let Some(s) = source {
