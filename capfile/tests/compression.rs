@@ -258,3 +258,46 @@ fn an_empty_compressed_writer_finishes() {
         w.finish().expect("finishes");
     }
 }
+
+fn zstd_with_checksum(data: &[u8]) -> Vec<u8> {
+    let mut w = CompressedWriter::new(Vec::new(), Compression::Zstd);
+    w.write_all(data).expect("compresses");
+    let z = w.finish().expect("finishes");
+    // Content_Checksum_flag, bit 2 of the frame header descriptor (RFC 8878
+    // section 3.1.1.1.1).
+    assert_eq!(z[4] & 4, 4, "the encoder writes a content checksum");
+    z
+}
+
+#[test]
+fn a_zstandard_frame_with_a_wrong_content_checksum_is_an_error() {
+    let file = small_pcap();
+    let z = zstd_with_checksum(&file);
+    assert_eq!(joined(&read_open(&z).expect("reads").1), file);
+    for i in z.len() - 4..z.len() {
+        let mut bad = z.clone();
+        bad[i] ^= 1;
+        let e = read_open(&bad).expect_err("the checksum does not match");
+        assert!(e.to_string().contains("checksum"), "{e}");
+    }
+    // In the first of two frames as well.
+    let mut two = z.clone();
+    *two.last_mut().unwrap() ^= 1;
+    two.extend_from_slice(&z);
+    assert!(read_open(&two).is_err());
+}
+
+#[test]
+fn a_changed_bit_in_a_zstandard_file_never_reads_as_other_data() {
+    let file = small_pcap();
+    let z = zstd_with_checksum(&file);
+    for i in 4..z.len() {
+        for bit in 0..8 {
+            let mut bad = z.clone();
+            bad[i] ^= 1 << bit;
+            if let Ok((_, records)) = read_open(&bad) {
+                assert_eq!(joined(&records), file, "byte {i}, bit {bit}");
+            }
+        }
+    }
+}

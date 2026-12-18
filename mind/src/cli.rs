@@ -269,7 +269,7 @@ pub struct CapEditOpt {
     pub split_packets: Option<u64>,
 
     /// Start a new output file for each interval of this many seconds,
-    /// counted from the first packet's time.
+    /// counted from the time of the first packet that has one.
     #[arg(long, value_name = "SECONDS", value_parser = crate::cap::time::parse_interval)]
     pub split_seconds: Option<std::time::Duration>,
 

@@ -240,7 +240,6 @@ impl Tracker {
     }
 }
 
-/// The packet's data after the chops and the snaplen.
 impl Record {
     /// A pcap file header or an interface description block with its link
     /// type replaced. Only the field changes: in a pcapng interface it is 16
@@ -276,6 +275,7 @@ impl Record {
     }
 }
 
+/// The packet's data after the chops and the snaplen.
 fn edited_data(data: &[u8], edit: &PacketEdit) -> Vec<u8> {
     let len = data.len();
     let mut keep = vec![true; len];
@@ -297,6 +297,19 @@ fn edited_data(data: &[u8], edit: &PacketEdit) -> Vec<u8> {
         out.truncate(s);
     }
     out
+}
+
+impl Record {
+    /// A section header block with its section length set to -1, "not given"
+    /// (draft-ietf-opsawg-pcapng section 4.1), for a file whose section will
+    /// not have the length it had. Any other record is returned as it is.
+    pub fn without_section_length(mut self) -> Record {
+        if let View::Block(Block::SectionHeader(s)) = &mut self.view {
+            self.bytes[16..24].fill(0xff);
+            s.section_length = -1;
+        }
+        self
+    }
 }
 
 fn adjusted(original: u32, captured: usize, keep: usize, adjust: bool) -> u32 {

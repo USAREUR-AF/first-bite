@@ -505,3 +505,167 @@ fn the_link_type_is_replaced_by_number_or_name() {
     assert_eq!(code, Some(2));
     assert!(err.contains("LINKTYPE"), "{err}");
 }
+
+/// Two sections, each with a section header that states the true length of
+/// what follows it, an interface and five packets.
+fn two_stated_sections() -> Vec<u8> {
+    let (file, _) = five();
+    let mut section = file;
+    let length = section.len() as i64 - 28;
+    section[16..24].copy_from_slice(&length.to_le_bytes());
+    let mut two = section.clone();
+    two.extend(section);
+    two
+}
+
+/// For each section of a pcapng file, the length its header states and the
+/// length it has.
+fn section_lengths(file: &[u8]) -> Vec<(i64, i64)> {
+    let mut sections: Vec<(i64, i64)> = Vec::new();
+    let mut at = 0;
+    while at < file.len() {
+        let word = |i: usize| u32::from_le_bytes(file[i..i + 4].try_into().unwrap());
+        let len = word(at + 4) as usize;
+        if word(at) == 0x0A0D_0D0A {
+            let stated = i64::from_le_bytes(file[at + 16..at + 24].try_into().unwrap());
+            sections.push((stated, 0));
+        } else {
+            sections.last_mut().unwrap().1 += len as i64;
+        }
+        at += len;
+    }
+    sections
+}
+
+#[test]
+fn a_changed_section_does_not_state_its_old_length() {
+    let d = Dir::new("section-length");
+    let file = two_stated_sections();
+    for (stated, actual) in section_lengths(&file) {
+        assert_eq!(stated, actual, "the input is right");
+    }
+    let input = d.file("in.pcapng", &file);
+    let out = d.path("out.pcapng");
+
+    edit(&[&input, &out]);
+    assert_eq!(fs::read(&out).unwrap(), file, "a plain copy keeps it");
+
+    for options in [
+        &["1-3"][..],
+        &["1-3", "--keep"],
+        &["--from", "1772625601"],
+        &["--before", "1772625602"],
+        &["--snaplen", "10"],
+        &["--comment", "1:hi"],
+        &["--chop", "2"],
+        &["--dedup"],
+        &["--dedup-window", "3"],
+        &["--dedup-seconds", "1"],
+    ] {
+        let mut args = vec![input.as_str(), out.as_str()];
+        args.extend(options);
+        edit(&args);
+        let sections = section_lengths(&fs::read(&out).unwrap());
+        assert_eq!(sections.len(), 2, "{options:?}");
+        assert!(
+            sections.iter().all(|s| s.0 == -1),
+            "{options:?}: {sections:?}"
+        );
+    }
+
+    edit(&[&input, &d.path("s.pcapng"), "--split-packets", "3"]);
+    let names: Vec<String> = fs::read_dir(&d.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("s_"))
+        .collect();
+    assert_eq!(names.len(), 4);
+    for name in names {
+        let sections = section_lengths(&fs::read(d.path(&name)).unwrap());
+        assert!(sections.iter().all(|s| s.0 == -1), "{name}: {sections:?}");
+    }
+}
+
+#[test]
+fn the_input_is_never_written_over() {
+    let d = Dir::new("same-file");
+    let (file, _) = five();
+    let input = d.file("in.pcapng", &file);
+    let mut same = vec![
+        input.clone(),
+        d.path("../").to_string() + &same_dir(&d) + "/in.pcapng",
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&input, d.path("link.pcapng")).unwrap();
+        same.push(d.path("link.pcapng"));
+    }
+    fs::hard_link(&input, d.path("hard.pcapng")).unwrap();
+    if cfg!(unix) {
+        same.push(d.path("hard.pcapng"));
+    }
+    for output in &same {
+        let (code, _, err) = mind(&["cap", "edit", &input, output, "1"]);
+        assert_eq!(code, Some(1), "{output}");
+        assert!(err.contains("is the input file"), "{output}: {err}");
+        assert_eq!(fs::read(&input).unwrap(), file, "{output}");
+    }
+
+    // A split output whose second name is the input's.
+    let input = d.file("s_00001_20260304120002.pcapng", &file);
+    let (code, _, err) = mind(&[
+        "cap",
+        "edit",
+        &input,
+        &d.path("s.pcapng"),
+        "--split-packets",
+        "2",
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("is the input file"), "{err}");
+    assert_eq!(fs::read(&input).unwrap(), file);
+}
+
+fn same_dir(d: &Dir) -> String {
+    d.0.file_name().unwrap().to_str().unwrap().to_string()
+}
+
+#[test]
+fn a_time_with_other_characters_is_refused() {
+    for time in ["2026-03-04T12:00:0é", "2026-03-04T12:00:00+é1:00", "é"] {
+        let (code, _, err) = mind(&["cap", "edit", "in", "out", "--from", time]);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("not a date and time"), "{err}");
+    }
+}
+
+#[test]
+fn split_seconds_counts_from_the_first_packet_that_has_a_time() {
+    let d = Dir::new("split-untimed-first");
+    // A simple packet block (type 3) has no time.
+    let mut simple = Vec::new();
+    le32(&mut simple, 4);
+    simple.extend([9; 4]);
+    let mut file = shb();
+    file.extend(idb());
+    file.extend(block(3, &simple));
+    for i in 0..4 {
+        file.extend(epb(i, 1, None));
+    }
+    let input = d.file("in.pcapng", &file);
+    edit(&[&input, &d.path("s.pcapng"), "--split-seconds", "2"]);
+    let mut counts: Vec<(String, u64)> = fs::read_dir(&d.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("s_"))
+        .map(|n| (n.clone(), packets_of(&d.path(&n))))
+        .collect();
+    counts.sort();
+    assert_eq!(
+        counts,
+        [
+            ("s_00000.pcapng".to_string(), 3),
+            ("s_00001_20260304120002.pcapng".to_string(), 2)
+        ]
+    );
+}
