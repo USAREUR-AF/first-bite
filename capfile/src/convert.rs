@@ -41,6 +41,23 @@ fn unencodable<T>(reason: impl Into<String>) -> Result<T, Error> {
     Err(Error::Unencodable(reason.into()))
 }
 
+/// A section header block without options, its section length not given.
+pub(crate) fn section_header(e: Endianness) -> Result<Record, Error> {
+    let mut body = Vec::new();
+    body.extend(put_u32(e, 0x1A2B_3C4D));
+    body.extend(put_u16(e, 1));
+    body.extend(put_u16(e, 0));
+    body.extend([0xFF; 8]); // section length -1: not given
+    let bytes = framed(e, SECTION_HEADER, &body);
+    let (_, parser) = PcapNgParser::new(&bytes).map_err(|err| malformed(0, err))?;
+    Ok(Record {
+        offset: 0,
+        view: View::Block(Block::SectionHeader(parser.section().clone())),
+        bytes,
+        endianness: e,
+    })
+}
+
 /// Converts a pcap file to pcapng: one section, in the file's byte order,
 /// with one interface, and an enhanced packet block for each packet. Records
 /// of a pcapng file are given back as they are.
@@ -72,13 +89,6 @@ impl ToPcapNg {
         }
 
         let mut body = Vec::new();
-        body.extend(put_u32(e, 0x1A2B_3C4D));
-        body.extend(put_u16(e, 1));
-        body.extend(put_u16(e, 0));
-        body.extend([0xFF; 8]); // section length -1: not given
-        let section = framed(e, SECTION_HEADER, &body);
-
-        let mut body = Vec::new();
         body.extend(put_u16(e, field as u16));
         body.extend(put_u16(e, 0));
         body.extend(put_u32(e, h.snaplen));
@@ -100,18 +110,12 @@ impl ToPcapNg {
         body.extend(options);
         let interface = framed(e, INTERFACE_DESCRIPTION, &body);
 
-        let (_, parser) = PcapNgParser::new(&section).map_err(|err| malformed(r.offset, err))?;
-        let view = View::Block(Block::SectionHeader(parser.section().clone()));
+        let mut section = section_header(e)?;
+        section.offset = r.offset;
+        let (_, parser) =
+            PcapNgParser::new(section.bytes()).map_err(|err| malformed(r.offset, err))?;
         self.parser = Some(parser);
-        Ok(vec![
-            Record {
-                offset: r.offset,
-                bytes: section,
-                view,
-                endianness: e,
-            },
-            self.record(r, interface)?,
-        ])
+        Ok(vec![section, self.record(r, interface)?])
     }
 
     fn packet(&mut self, r: &Record, p: &RawPcapPacket<'static>) -> Result<Record, Error> {

@@ -9,12 +9,15 @@
 //! edit that changes nothing gives back its bytes, and chops and a cut to
 //! 3 bytes leave no more than 3. Every record is converted to pcapng and to
 //! pcap; what the converters give is written and reads back, with as many
-//! packets as went in.
+//! packets as went in. The file is merged with itself and put in time order;
+//! both results read back with the packets they should have, the second one
+//! in order.
 #![no_main]
 
 use capfile::pcap_file::pcap::PcapTsResolution;
 use capfile::{
-    Limits, PacketEdit, Reader, Record, ToPcap, ToPcapNg, Tracker, View, Writer,
+    reorder, Limits, Merge, MergeOptions, PacketEdit, Reader, Record, ToPcap, ToPcapNg, Tracker,
+    View, Writer,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -27,6 +30,7 @@ fuzz_target!(|data: &[u8]| {
     let mut writer = Writer::new(Vec::new());
     let mut tracker = Tracker::default();
     let mut end = 0u64;
+    let mut packets = 0;
     let mut to_pcapng = Some(ToPcapNg::default());
     let mut pcapng = (Writer::new(Vec::new()), 0);
     let mut to_pcap = ToPcap::new(PcapTsResolution::NanoSecond);
@@ -41,6 +45,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = record.comments();
         let _ = record.process_threads();
         let is_packet = tracker.add(&record).is_some();
+        packets += usize::from(is_packet);
         // A header that does not convert leaves nothing to put packets in.
         match to_pcapng.as_mut().map(|c| c.add(&record)) {
             Some(Ok(records)) => {
@@ -90,7 +95,7 @@ fuzz_target!(|data: &[u8]| {
         writer.write(&record).expect("records write in the order they were read");
     }
     assert_eq!(writer.into_inner(), &data[..end as usize]);
-    for (writer, packets) in [pcapng, pcap] {
+    for (writer, expected) in [pcapng, pcap] {
         let file = writer.into_inner();
         if file.is_empty() {
             continue;
@@ -100,6 +105,36 @@ fuzz_target!(|data: &[u8]| {
             .expect("a converted file opens")
             .filter(|r| tracker.add(r.as_ref().expect("a converted record reads")).is_some())
             .count();
-        assert_eq!(read, packets);
+        assert_eq!(read, expected);
+    }
+
+    let file = &data[..end as usize];
+    if file.is_empty() {
+        return;
+    }
+    let open = || Reader::with_limits(file, limits).expect("the file opened before");
+    if let Ok(merge) = Merge::new(vec![open(), open()], &MergeOptions::default()) {
+        if let Ok(records) = merge.collect::<Result<Vec<_>, _>>() {
+            assert_eq!(packets_read_back(&records), 2 * packets);
+        }
+    }
+    let records = open().collect::<Result<Vec<_>, _>>().expect("the file read before");
+    if let Ok(sorted) = reorder(records) {
+        assert_eq!(packets_read_back(&sorted.records), packets);
+        assert!(reorder(sorted.records).expect("sorts again").was_in_order);
     }
 });
+
+/// Writes the records as a file, reads it and counts its packets.
+fn packets_read_back(records: &[Record]) -> usize {
+    let mut writer = Writer::new(Vec::new());
+    for r in records {
+        writer.write(r).expect("the records make a file");
+    }
+    let file = writer.into_inner();
+    let mut tracker = Tracker::default();
+    Reader::new(&file[..])
+        .expect("the file opens")
+        .filter(|r| tracker.add(r.as_ref().expect("the record reads")).is_some())
+        .count()
+}

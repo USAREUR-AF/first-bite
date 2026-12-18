@@ -163,6 +163,87 @@ pub enum CapAction {
     /// input's format, pcap or pcapng, unless --format names another; packets
     /// keep their bytes and options unless an option here changes them.
     Edit(Box<CapEditOpt>),
+    /// Merge capture files into one, their packets in time order. Each file
+    /// is taken to be in time order itself; `mind cap reorder` puts one in
+    /// order. The files may be pcap or pcapng, compressed or not, but of one
+    /// byte order. The output is one section; the files' own section headers,
+    /// with their comments, are not copied.
+    Merge(CapMergeOpt),
+    /// Copy a capture file with its packets in time order, in the same
+    /// format. The whole file is held in memory. A pcapng file out of order
+    /// becomes one section, with the first section's header.
+    Reorder(CapReorderOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapMergeOpt {
+    /// The file to write.
+    #[arg(short, long, value_name = "OUTFILE")]
+    pub write: PathBuf,
+
+    /// The capture files to merge. Packets with the same time are written in
+    /// the order the files are given.
+    #[arg(value_name = "INFILE", required = true)]
+    pub inputs: Vec<PathBuf>,
+
+    /// Write all packets of the first file, then all of the second, and so
+    /// on, whatever their times.
+    #[arg(short, long)]
+    pub append: bool,
+
+    /// The output's format. pcap holds packets of one link type, and no
+    /// comments, names or interfaces.
+    #[arg(long, value_name = "FORMAT", value_enum, default_value_t = CaptureFormat::Pcapng)]
+    pub format: CaptureFormat,
+
+    /// Which interface descriptions become one. Two match when their link
+    /// type, snaplen and every option are equal.
+    #[arg(long, value_name = "MODE", value_enum, default_value_t = InterfaceMode::All)]
+    pub interfaces: InterfaceMode,
+
+    /// Keep at most this many captured bytes of each packet.
+    #[arg(long, value_name = "BYTES")]
+    pub snaplen: Option<usize>,
+
+    /// Leave out the comment "File created by merging:" and the list of
+    /// files, as they were named here. It is also left out when it is longer
+    /// than 65535 bytes.
+    #[arg(long)]
+    pub no_merging_comment: bool,
+
+    /// Compress the output.
+    #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
+    pub compress: CompressKind,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterfaceMode {
+    /// Copy every description.
+    None,
+    /// Merge them if every file has the same ones, in the same order, before
+    /// its first packet.
+    All,
+    /// Merge any that match, within one file or across files.
+    Any,
+}
+
+#[derive(Args, Debug)]
+pub struct CapReorderOpt {
+    /// The capture file to read: pcap or pcapng, compressed or not.
+    #[arg(value_name = "INFILE")]
+    pub input: PathBuf,
+
+    /// The file to write.
+    #[arg(value_name = "OUTFILE")]
+    pub output: PathBuf,
+
+    /// Write no file if the packets are in time order already.
+    #[arg(short = 'n', long)]
+    pub skip_ordered: bool,
+
+    /// Compress the output.
+    #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None)]
+    pub compress: CompressKind,
 }
 
 #[derive(Args, Debug)]

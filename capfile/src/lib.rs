@@ -26,11 +26,13 @@ mod annotations;
 mod compression;
 mod convert;
 mod edit;
+mod merge;
 mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
 pub use compression::{decompress, CompressedWriter, Compression};
 pub use convert::{ToPcap, ToPcapNg};
 pub use edit::{Packet, PacketEdit, Tracker};
+pub use merge::{reorder, Merge, MergeError, MergeInterfaces, MergeOptions, Reordered};
 pub use summary::{InterfaceSummary, Summary};
 
 /// The two capture file formats.

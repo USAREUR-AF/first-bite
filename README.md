@@ -330,6 +330,28 @@ mind cap edit in.pcapng out.pcapng --split-seconds 3600 # out_00000_<UTC time>.p
 | `--split-packets`, `--split-seconds` | a new file every N packets, or every interval from the first packet |
 | `--compress` | `gzip`, `zstd` or `lz4` |
 
+`mind cap merge` merges capture files into one by time, as the mergecap manual
+page describes it, and `mind cap reorder` puts one file's packets in time
+order, as reordercap does.
+
+```bash
+mind cap merge -w all.pcapng a.pcap b.pcapng.gz         # by time, into pcapng
+mind cap merge -a -w all.pcap a.pcap b.pcap --format pcap # a, then b
+mind cap reorder in.pcapng out.pcapng                   # -n: no output if in order
+```
+
+| Option of `merge` | Does |
+|---|---|
+| `-a`, `--append` | write the files one after another, whatever their times |
+| `--interfaces` | `all` (default): the files' interfaces become one set if every file describes the same ones before its first packet; `any`: any that match; `none`: copy all |
+| `--snaplen` | keep at most that many captured bytes of each packet |
+| `--no-merging-comment` | leave out the comment that lists the files |
+| `--format`, `--compress` | as for `mind cap edit`; the format is pcapng unless named |
+
+The output of `merge` is one pcapng section, so the files must have one byte
+order, and their own section comments are not copied. `merge` takes each file
+to be in time order. `reorder` holds the file in memory.
+
 ## Write a dictionary
 
 Start from [`dictionaries/weather-station`](dictionaries/weather-station) and
