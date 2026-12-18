@@ -17,12 +17,13 @@ fn a_built_file_has_the_draft_layout() {
         w.write(r).expect("writes");
     }
     let t = Duration::new(5, 7);
-    for (data, direction) in [
-        (&b"abc"[..], None),
-        (b"", Some(Direction::Inbound)),
-        (b"abcd", Some(Direction::Outbound)),
+    for (data, direction, id) in [
+        (&b"abc"[..], None, None),
+        (b"", Some(Direction::Inbound), None),
+        (b"abcd", Some(Direction::Outbound), Some(0x0102)),
+        (b"a", None, Some(0)),
     ] {
-        w.write(&new.packet(t, data, direction).expect("builds"))
+        w.write(&new.packet(t, data, direction, id).expect("builds"))
             .expect("writes");
     }
     let ts = 5_000_000_007;
@@ -31,7 +32,19 @@ fn a_built_file_has_the_draft_layout() {
         idb(O, 100, &[(2, b"sensor"), (9, &[9]), END_OF_OPTIONS]),
         epb(O, 0, ts, b"abc", 3, &[]),
         epb(O, 0, ts, b"", 0, &[(2, &[1, 0, 0, 0]), END_OF_OPTIONS]),
-        epb(O, 0, ts, b"abcd", 4, &[(2, &[2, 0, 0, 0]), END_OF_OPTIONS]),
+        epb(
+            O,
+            0,
+            ts,
+            b"abcd",
+            4,
+            &[
+                (2, &[2, 0, 0, 0]),
+                (5, &[2, 1, 0, 0, 0, 0, 0, 0]),
+                END_OF_OPTIONS,
+            ],
+        ),
+        epb(O, 0, ts, b"a", 1, &[(5, &[0; 8]), END_OF_OPTIONS]),
     ]
     .concat();
     assert_eq!(w.into_inner(), expected);
@@ -42,5 +55,7 @@ fn what_the_fields_cannot_hold_is_refused() {
     assert!(NewCapture::new(65536, 0, None).is_err());
     assert!(NewCapture::new(1, 0, Some(&"n".repeat(65536))).is_err());
     let (mut new, _) = NewCapture::new(1, 0, None).expect("builds");
-    assert!(new.packet(Duration::from_secs(1 << 40), b"", None).is_err());
+    assert!(new
+        .packet(Duration::from_secs(1 << 40), b"", None, None)
+        .is_err());
 }

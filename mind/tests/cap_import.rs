@@ -351,3 +351,63 @@ fn headers_that_do_not_fit_together_are_refused() {
         assert_eq!(code, Some(2), "{options:?}: {err}");
     }
 }
+
+const LOG: &str = "\
+sensor log
+7 > 12:00:00.25 AQID
+8 < 12:00:01 BA==
+9 < 12:00:02 B*==
+";
+const LOG_REGEX: &str = r"^(?<seqno>\d+) (?<dir>[<>]) (?<time>\S+) (?<data>\S+)$";
+
+#[test]
+fn each_match_of_a_regular_expression_is_a_packet() {
+    let d = Dir::new("regex");
+    let input = d.file("log.txt", LOG.as_bytes());
+    let out = d.path("out.pcapng");
+    let options = ["-r", LOG_REGEX, "-b", "64", "-t", "%H:%M:%S.%f"];
+    let err = refused(&[&["import", &input, &out], &options[..]].concat());
+    assert!(err.contains("line 4: the match is left out"), "{err}");
+    assert!(err.contains("1 lines with text hold no match"), "{err}");
+    let report = info(&out);
+    assert_eq!(report["packets"], 2);
+    assert_eq!(report["captured_bytes"], 4);
+    // epb_flags outbound and epb_packetid 7, then the end of the options.
+    let options = [
+        2, 0, 4, 0, 2, 0, 0, 0, 5, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let file = fs::read(&out).unwrap();
+    assert!(file.windows(options.len()).any(|w| w == options));
+}
+
+#[test]
+fn a_regular_expression_works_with_headers_and_standard_options() {
+    let d = Dir::new("regex-headers");
+    let input = d.file("log.txt", b"< 0405\r\n");
+    let out = d.path("out.pcap");
+    let regex = r"^(?<dir>.) (?<data>[0-9a-f]+)$";
+    let args = ["import", &input, &out, "--format", "pcap", "-r", regex];
+    cap(&[&args[..], &["-e", "88b5"]].concat());
+    assert_eq!(
+        hex::encode(&fs::read(&out).unwrap()[40..]),
+        "02000000000102000000000288b50405"
+    );
+}
+
+#[test]
+fn a_regular_expression_that_gives_no_packets_fails() {
+    let d = Dir::new("regex-refused");
+    let input = d.file("log.txt", b"0000 01\n");
+    let out = d.path("out.pcapng");
+    let err = refused(&["import", &input, &out, "-r", "x(?<data>.)"]);
+    assert!(err.contains("matches nothing"), "{err}");
+    for options in [
+        &["-r", "(?<data>.)", "-D"][..],
+        &["-r", "(?<data>.)", "-o", "hex"],
+        &["-r", "(?<data>.)", "-a"],
+        &["-b", "64"],
+    ] {
+        let (code, _, err) = mind(&[&["cap", "import", &input, &out], options].concat());
+        assert_eq!(code, Some(2), "{options:?}: {err}");
+    }
+}

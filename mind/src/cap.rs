@@ -12,6 +12,7 @@ mod hexdump;
 mod import;
 mod merge;
 mod output;
+mod pattern;
 pub mod time;
 mod time_format;
 

@@ -54,12 +54,14 @@ impl NewCapture {
         Ok((new, vec![section, interface]))
     }
 
-    /// An enhanced packet block for a whole packet.
+    /// An enhanced packet block for a whole packet. `id` is its epb_packetid,
+    /// which the draft asks to be unique to the packet.
     pub fn packet(
         &mut self,
         time: Duration,
         data: &[u8],
         direction: Option<Direction>,
+        id: Option<u64>,
     ) -> Result<Record, Error> {
         let too_big = |what: &str| Error::Unencodable(format!("the packet's {what} does not fit"));
         let nanos = u64::try_from(time.as_nanos()).map_err(|_| too_big("time"))?;
@@ -78,6 +80,11 @@ impl NewCapture {
                 Direction::Outbound => 2,
             };
             option(&mut body, 2, &put_u32(E, flags))?; // epb_flags
+        }
+        if let Some(id) = id {
+            option(&mut body, 5, &id.to_le_bytes())?; // epb_packetid, in the order of E
+        }
+        if direction.is_some() || id.is_some() {
             option(&mut body, 0, &[])?;
         }
         self.record(framed(E, 6, &body))

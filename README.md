@@ -393,7 +393,29 @@ The IP headers need the link type ETHERNET, which gets an Ethernet header too,
 RAW, IPV4 or IPV6. An inbound packet has source and destination exchanged.
 Checksums are calculated, and TCP sequence numbers count each direction's bytes
 from 0. A packet too long for its headers is reported and left out; `-m` cuts
-long packets. The regular expression mode of text2pcap is not built.
+long packets.
+
+With `--regex` the input can be any text in which each match of a regular
+expression is one packet:
+
+```bash
+# > 12:00:00.25 a1216c8b
+mind cap import log.txt out.pcapng -t %H:%M:%S.%f \
+    -r '^(?<dir>[<>]) (?<time>\S+) (?<data>[0-9a-f]+)$'
+```
+
+| Group | Holds |
+|---|---|
+| `data` | the packet's bytes, in the base `-b` names: `2`, `8`, `16` (default) or `64` |
+| `time` | its time, in the format of `-t` |
+| `dir` | its direction, by the first character: `i`, `I` or `<` inbound, `o`, `O` or `>` outbound |
+| `seqno` | its number, kept in pcapng as the packet's id |
+
+Only `data` is required. `^` and `$` match at each line. The syntax is that of
+the Rust [`regex`](https://docs.rs/regex/latest/regex/#syntax) crate, which has
+no look-around and no back-references. Lines without a match are counted on
+standard error; a match whose data cannot be read is reported and left out, and
+the exit status is then 1. The whole input is held in memory.
 
 ## Write a dictionary
 

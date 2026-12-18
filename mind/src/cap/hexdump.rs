@@ -39,11 +39,18 @@ pub struct HexPacket {
     pub data: Vec<u8>,
     pub direction: Option<Direction>,
     pub time: Option<Duration>,
+    /// The number the text gives the packet; a hex dump gives none.
+    pub id: Option<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Found {
     Packet(HexPacket),
+    /// A match of the regular expression that gives no packet.
+    Unreadable {
+        line: u64,
+        why: &'static str,
+    },
     /// The line where a packet broke off: what has been read of it since the
     /// last [`Found::Packet`] is dropped, up to the next offset zero.
     Broken {
@@ -349,6 +356,7 @@ impl Current {
             data,
             direction: self.direction,
             time: self.time.take(),
+            id: None,
         })
     }
 }
@@ -446,7 +454,8 @@ mod tests {
                 Found::Packet(HexPacket {
                     data: vec![5],
                     direction: None,
-                    time: None
+                    time: None,
+                    id: None,
                 })
             ]
         );
@@ -529,6 +538,7 @@ mod tests {
                 Found::Packet(p) => Ok(p.data),
                 Found::Broken { line, offset, .. } => Err(format!("broken {line}/{offset}")),
                 Found::Stray { line, offset } => Err(format!("stray {line}/{offset}")),
+                other => panic!("{other:?}"),
             })
             .collect()
     }
