@@ -6,7 +6,8 @@ use mind::slices::{
     check_publish, content_type, expand_key, finished_slices, PublishOptions, SliceOptions,
     SlicePublisher, SliceWriter, PCAP_CONTENT_TYPE,
 };
-use mind::{FileCapture, Frame, FrameSource, LinkType};
+use mind::source::SourceError;
+use mind::{FileCapture, Frame, FrameSource, LimitedSource, Limits, LinkType};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -52,6 +53,9 @@ fn options(dir: &Path) -> SliceOptions {
         seconds: Some(60),
         max_bytes: None,
         keep: 100,
+        aligned: false,
+        packets: None,
+        stop_after: None,
         format: CaptureFormat::Pcap,
         compress: CompressKind::None,
     }
@@ -544,4 +548,154 @@ fn a_cut_frame_and_a_nanosecond_time_pass_through_to_the_slice() {
     let slice = &finished_slices(&dir, "tap").unwrap()[0];
     // Equal after the file header, which has its own snaplen.
     assert_eq!(fs::read(slice).unwrap()[24..], input[24..]);
+}
+
+/// How many frames each slice of a writer holds that was given a frame at
+/// each of `seconds`.
+fn cut(name: &str, seconds: &[u64], change: impl FnOnce(&mut SliceOptions)) -> Vec<usize> {
+    let dir = scratch(name);
+    let data = udp_frame(b"x");
+    let mut options = options(&dir);
+    change(&mut options);
+    {
+        let mut writer = SliceWriter::new(options, None).unwrap();
+        for &second in seconds {
+            writer.write(&frame(&data, second)).unwrap();
+        }
+    }
+    let slices = finished_slices(&dir, "tap").unwrap();
+    slices.iter().map(|path| read_pcap(path).1.len()).collect()
+}
+
+#[test]
+fn aligned_slices_are_cut_on_the_clock() {
+    // The first frame is at 22:13:20, so the minute ends 40 seconds later.
+    let seconds = [0, 39, 40, 99, 100, 95, 300];
+    assert_eq!(cut("unaligned", &seconds, |_| ()), [3, 3, 1]);
+    assert_eq!(cut("aligned", &seconds, |o| o.aligned = true), [2, 2, 2, 1]);
+}
+
+#[test]
+fn slices_are_cut_by_frame_count() {
+    let seconds = [0, 1, 2, 3, 70];
+    assert_eq!(cut("packets", &seconds, |o| o.packets = Some(2)), [2, 2, 1]);
+    assert_eq!(
+        cut("packets-3", &seconds, |o| o.packets = Some(3)),
+        [3, 1, 1]
+    );
+}
+
+#[test]
+fn no_slice_is_opened_after_the_last_one() {
+    let seconds = [0, 1, 60, 61, 120, 121];
+    let two = |o: &mut SliceOptions| o.stop_after = Some(2);
+    assert_eq!(cut("stop", &seconds, two), [2, 2]);
+}
+
+/// The slices of a run on a file with a frame at each of 0 to 9 seconds.
+fn run_tap(name: &str, seconds: &str, args: &[&str]) -> (Option<i32>, Vec<usize>) {
+    let dir = scratch(name);
+    let data = udp_frame(b"x");
+    let mut input = Vec::new();
+    for word in [0xa1b2_c3d4u32, 0x0004_0002, 0, 0, 65_535, 1] {
+        input.extend(word.to_le_bytes());
+    }
+    for second in 0..10 {
+        let len = data.len() as u32;
+        for word in [1_700_000_000 + second, 0, len, len] {
+            input.extend(word.to_le_bytes());
+        }
+        input.extend(&data);
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("in.pcap");
+    fs::write(&path, input).unwrap();
+    let output = dir.join("slices");
+    let status = Command::new(env!("CARGO_BIN_EXE_mind"))
+        .arg("--pcap-file")
+        .arg(&path)
+        .arg("--pcap-dir")
+        .arg(&output)
+        .args(["--tap-only", "--pcap-slice-seconds", seconds])
+        .args(args)
+        .status()
+        .unwrap();
+    let slices = finished_slices(&output, "capture").unwrap_or_default();
+    let counts = slices.iter().map(|path| read_pcap(path).1.len()).collect();
+    (status.code(), counts)
+}
+
+#[test]
+fn a_run_stops_at_its_limits() {
+    assert_eq!(run_tap("run-all", "3", &[]), (Some(0), vec![3, 3, 3, 1]));
+    assert_eq!(run_tap("run-c", "3", &["-c", "5"]), (Some(0), vec![3, 2]));
+    let slices = ["--stop-slices", "2"];
+    assert_eq!(run_tap("run-slices", "3", &slices), (Some(0), vec![3, 3]));
+    let exact = ["--stop-slices", "2", "--pcap-slice-packets", "1"];
+    assert_eq!(run_tap("run-exact", "3", &exact), (Some(0), vec![1, 1]));
+    let aligned = ["--pcap-slice-aligned"];
+    assert_eq!(run_tap("run-refused", "0", &aligned), (Some(1), vec![]));
+    assert_eq!(run_tap("run-aligned", "5", &aligned), (Some(0), vec![5, 5]));
+}
+
+/// A live link: a frame every 10 ms, without end.
+struct Endless(Vec<u8>);
+
+impl FrameSource for Endless {
+    fn next_frame(&mut self) -> Result<Option<Frame<'_>>, SourceError> {
+        thread::sleep(Duration::from_millis(10));
+        Ok(Some(frame(&self.0, 0)))
+    }
+
+    fn describe(&self) -> String {
+        "a test link".into()
+    }
+}
+
+#[test]
+fn a_limited_source_ends_after_its_duration() {
+    let limits = Limits {
+        frames: None,
+        duration: Some(Duration::from_millis(200)),
+    };
+    let mut source = LimitedSource::new(Box::new(Endless(udp_frame(b"x"))), limits);
+    assert!(!source.finished());
+    let started = std::time::Instant::now();
+    let mut frames = 0;
+    while source.next_frame().unwrap().is_some() {
+        frames += 1;
+    }
+    assert!(source.finished());
+    assert!(frames > 0);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+fn a_late_frame_stays_in_its_aligned_slice() {
+    let dir = scratch("late-aligned");
+    let data = udp_frame(b"x");
+    let mut aligned = options(&dir);
+    aligned.aligned = true;
+    let mut writer = SliceWriter::new(aligned, None).unwrap();
+    let count = || finished_slices(&dir, "tap").unwrap().len();
+    // The minute ends 40 seconds after the first frame.
+    let boundary = at(40);
+    writer.write(&frame(&data, 0)).unwrap();
+    writer.tick(boundary).unwrap();
+    writer.tick(boundary + Duration::from_millis(5)).unwrap();
+    let late = Frame {
+        timestamp: boundary - Duration::from_millis(1),
+        ..frame(&data, 0)
+    };
+    writer.write(&late).unwrap();
+    assert_eq!(count(), 0);
+    writer.write(&frame(&data, 40)).unwrap();
+    assert_eq!(count(), 1);
+    // A quiet link still closes its slice.
+    writer.tick(at(100)).unwrap();
+    assert_eq!(count(), 1);
+    writer.tick(at(101)).unwrap();
+    let slices = finished_slices(&dir, "tap").unwrap();
+    let counts: Vec<usize> = slices.iter().map(|path| read_pcap(path).1.len()).collect();
+    assert_eq!(counts, [2, 1]);
 }

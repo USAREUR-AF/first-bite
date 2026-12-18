@@ -217,6 +217,7 @@ sudo BITE_DICT_PATH=/path/to/dictionary ./target/release/mind eth0
 | `--dictionary <dir>` | dictionary directory; overrides `BITE_DICT_PATH` |
 | `--filter <bpf>` | capture filter, for example `"udp port 40100"` |
 | `--no-promiscuous` | capture only frames addressed to this host |
+| `--stop-packets <n>`, `-c`; `--stop-seconds <n>`; `--stop-slices <n>` | stop after that many frames, seconds of capture, or finished pcap slices, whichever comes first |
 | `--snaplen <bytes>`, `-s` | keep only the first bytes of each frame, for example the headers; a packet that is cut is not decoded |
 | `--link-type <type>`, `-y` | capture with this link type, one of those `--list-link-types` gives |
 | `--list-interfaces`, `-D`; `<interface> --list-link-types`, `-L` | print the interfaces, or an interface's link types, and exit |
@@ -224,7 +225,7 @@ sudo BITE_DICT_PATH=/path/to/dictionary ./target/release/mind eth0
 | `--env-file <file>` | load `KEY=VALUE` lines into the environment first |
 | `--output` | also write every record to `completelog_<time>.log` |
 | `--activate-subpubs` | run the transforms in the subpub configuration |
-| `--pcap-dir <dir>` | also write every captured frame to rotating pcap slices (`--pcap-slice-seconds`, default 60; `--pcap-slice-mb`; `--pcap-keep`, default 60; `--pcap-prefix`; `--pcap-format`, default `pcap`; `--pcap-compress`, default `none`) |
+| `--pcap-dir <dir>` | also write every captured frame to rotating pcap slices (`--pcap-slice-seconds`, default 60, or on the clock with `--pcap-slice-aligned`; `--pcap-slice-packets`; `--pcap-slice-mb`; `--pcap-keep`, default 60; `--pcap-prefix`; `--pcap-format`, default `pcap`; `--pcap-compress`, default `none`) |
 | `--pcap-publish <url> --pcap-key <key>` | `PUT` each finished slice to a Zenoh REST port, content type `application/vnd.tcpdump.pcap` for a pcap file, retried (`--pcap-publish-retries`, default 5); `{host}` in the key is the host name |
 | `--tap-only` | only write and publish pcap slices: no decoding, no records. [deployment/tap](deployment/tap/README.md) |
 | `--drain-seconds <n>` | when input ends or the process is told to stop, give the sinks this long to deliver what was already published; default 30. [docs/deployment.md](docs/deployment.md#when-a-run-ends) |

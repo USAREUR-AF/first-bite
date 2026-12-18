@@ -23,9 +23,11 @@ no records. One systemd template unit runs one tap per instance name.
 | each finished slice, with `--pcap-publish <url> --pcap-key <key>` | `PUT <url>/<key>`, content type `application/vnd.tcpdump.pcap` for a pcap file: on a Zenoh router's REST port this puts the file on the key, where any subscriber to the key receives it |
 | what the tap did | the journal: `journalctl -u first-bite-tap@<name>` (one line per closed and per published slice) |
 
-A slice is closed when it covers `TAP_SLICE_SECONDS` of frame time, when it
-would pass `--pcap-slice-mb`, counted before compression, or, for pcap, when the
-link type of the frames changes. A link with no matching frames writes no file.
+A slice is closed when it covers `TAP_SLICE_SECONDS` of frame time, or with
+`--pcap-slice-aligned` where the UTC clock passes a multiple of them; when it
+holds `--pcap-slice-packets` frames; when it would pass `--pcap-slice-mb`,
+counted before compression; or, for pcap, when the link type of the frames
+changes. A link with no matching frames writes no file.
 A `PUT` that fails (connection refused, an HTTP error status) is retried
 `--pcap-publish-retries` times (default 5), 2 s apart and doubling; a slice that
 still fails stays on disk, in the ring. `{host}` in the key is replaced by the

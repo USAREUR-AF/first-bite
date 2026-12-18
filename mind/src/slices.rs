@@ -33,6 +33,9 @@ pub const PCAP_CONTENT_TYPE: &str = "application/vnd.tcpdump.pcap";
 /// The snapshot length of each interface: frames are written whole.
 const SNAPLEN: u32 = 262_144;
 const PART: &str = ".part";
+/// How long after it was captured a frame may reach the slices: it waits in
+/// the kernel's buffer, and in the queue when there are several interfaces.
+const LATE_FRAMES: Duration = Duration::from_secs(1);
 
 /// How slices are cut and how many are kept.
 #[derive(Debug, Clone)]
@@ -43,11 +46,17 @@ pub struct SliceOptions {
     pub prefix: String,
     /// Close a slice once it has covered this long. `None`: no time limit.
     pub seconds: Option<u64>,
+    /// Close it where the UTC clock passes a multiple of `seconds` instead.
+    pub aligned: bool,
+    /// Close a slice once it holds this many frames. `None`: no limit.
+    pub packets: Option<u64>,
     /// Close a slice before it would pass this many bytes, counted before
     /// compression. `None`: no limit.
     pub max_bytes: Option<u64>,
     /// Finished slices kept on disk; older ones are deleted.
     pub keep: usize,
+    /// Open no slice after this many. `None`: no limit.
+    pub stop_after: Option<u64>,
     pub format: CaptureFormat,
     pub compress: CompressKind,
 }
@@ -148,6 +157,8 @@ pub struct SliceWriter {
     options: SliceOptions,
     current: Option<OpenSlice>,
     sequence: u64,
+    /// Slices finished.
+    closed: u64,
     finished: Option<Sender<PathBuf>>,
 }
 
@@ -155,6 +166,24 @@ fn network(link: LinkType) -> u32 {
     match link {
         LinkType::Ethernet => 1,
         LinkType::RawIp => 101,
+    }
+}
+
+impl SliceOptions {
+    /// Whether a slice started at `started` has covered its time by `now`.
+    fn covered(&self, started: SystemTime, now: SystemTime) -> bool {
+        let Some(seconds) = self.seconds.filter(|&s| s > 0) else {
+            return false;
+        };
+        if self.aligned {
+            let interval = |t: SystemTime| {
+                let since = t.duration_since(UNIX_EPOCH).unwrap_or_default();
+                since.as_secs() / seconds
+            };
+            return interval(now) > interval(started);
+        }
+        now.duration_since(started)
+            .is_ok_and(|age| age >= Duration::from_secs(seconds))
     }
 }
 
@@ -183,6 +212,7 @@ impl SliceWriter {
             options,
             current: None,
             sequence: 0,
+            closed: 0,
             finished,
         })
     }
@@ -193,15 +223,11 @@ impl SliceWriter {
 
     /// Write one frame, opening or rotating the slice first when needed. A
     /// slice is cut by the frames' own timestamps, so a replayed file is cut
-    /// the same way every time.
-    pub fn write(&mut self, frame: &Frame<'_>) -> io::Result<()> {
+    /// the same way every time. False if the frame is in no slice, because
+    /// the last one it may write is finished.
+    pub fn write(&mut self, frame: &Frame<'_>) -> io::Result<bool> {
         if let Some(open) = &self.current {
-            let too_old = self.options.seconds.is_some_and(|seconds| {
-                frame
-                    .timestamp
-                    .duration_since(open.started)
-                    .is_ok_and(|age| age >= Duration::from_secs(seconds))
-            });
+            let too_old = self.options.covered(open.started, frame.timestamp);
             // A pcap file holds one link type.
             let other_link = open.link != frame.link && open.records.to_pcap.is_some();
             if too_old || other_link {
@@ -215,25 +241,55 @@ impl SliceWriter {
                 .max_bytes
                 .is_some_and(|max| open.bytes + size(&records) > max);
             if !full {
-                return open.write(&records);
+                open.write(&records)?;
+                self.close_if_full()?;
+                return Ok(true);
             }
             self.finish()?;
         }
+        if self.done() {
+            return Ok(false);
+        }
         let open = self.open(frame)?;
         let records = open.records.add(frame).map_err(io_error)?;
-        open.write(&records)
+        open.write(&records)?;
+        self.close_if_full()?;
+        Ok(true)
+    }
+
+    /// Closes the slice once it holds all the frames it may.
+    fn close_if_full(&mut self) -> io::Result<()> {
+        let full = |open: &OpenSlice| self.options.packets.is_some_and(|n| open.frames >= n);
+        if self.current.as_ref().is_some_and(full) {
+            self.finish()?;
+        }
+        Ok(())
+    }
+
+    /// Whether every slice it may write is finished.
+    pub fn done(&self) -> bool {
+        self.current.is_none()
+            && self
+                .options
+                .stop_after
+                .is_some_and(|most| self.closed >= most)
     }
 
     /// Close the slice if it has covered its time by `now`, so a quiet link
     /// still yields finished slices.
+    ///
+    /// An aligned slice is given [`LATE_FRAMES`] more: a frame from before
+    /// the boundary can still be on its way, and would open a slice of its
+    /// own for the time that is over. The first frame after the boundary
+    /// closes the slice at once.
     pub fn tick(&mut self, now: SystemTime) -> io::Result<()> {
-        let due = match (&self.current, self.options.seconds) {
-            (Some(open), Some(seconds)) => now
-                .duration_since(open.started)
-                .is_ok_and(|age| age >= Duration::from_secs(seconds)),
-            _ => false,
+        let now = if self.options.aligned {
+            now.checked_sub(LATE_FRAMES).unwrap_or(UNIX_EPOCH)
+        } else {
+            now
         };
-        if due {
+        let due = |open: &OpenSlice| self.options.covered(open.started, now);
+        if self.current.as_ref().is_some_and(due) {
             self.finish()?;
         }
         Ok(())
@@ -293,6 +349,7 @@ impl SliceWriter {
                 .into_inner()?,
         );
         fs::rename(&open.part, &open.path)?;
+        self.closed += 1;
         info!(
             "pcap slice {} closed: {} frames, {} bytes",
             open.path.display(),
@@ -415,12 +472,15 @@ impl FrameSource for TeeSource {
             writer,
             failed,
         } = self;
+        if writer.done() {
+            return Ok(None);
+        }
         let frame = inner.next_frame()?;
         // A full disk must not stop decoding: a write error is reported once
         // and slices are tried again with the next frame.
         let result = match &frame {
             Some(frame) => writer.write(frame),
-            None => writer.tick(SystemTime::now()),
+            None => writer.tick(SystemTime::now()).map(|()| true),
         };
         match result {
             Err(e) if !*failed => {
@@ -431,13 +491,19 @@ impl FrameSource for TeeSource {
                 *failed = true;
             }
             Err(_) => {}
-            Ok(()) => *failed = false,
+            Ok(written) => {
+                *failed = false;
+                // The source ends with the last slice.
+                if !written {
+                    return Ok(None);
+                }
+            }
         }
         Ok(frame)
     }
 
     fn finished(&self) -> bool {
-        self.inner.finished()
+        self.writer.done() || self.inner.finished()
     }
 
     fn describe(&self) -> String {

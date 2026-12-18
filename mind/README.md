@@ -40,11 +40,14 @@ line per record, and the last line of a capture-file run is a count:
 
 `--pcap-dir <dir>` also writes every captured frame, after `--filter`, to
 rotating pcap files: `<prefix>-<UTC time>-<n>.pcap`, one per
-`--pcap-slice-seconds` (default 60), optionally cut by `--pcap-slice-mb`, the
+`--pcap-slice-seconds` (default 60), optionally cut by `--pcap-slice-mb` or
+`--pcap-slice-packets`, the
 newest `--pcap-keep` (default 60) kept. A slice being written ends in `.part`.
 `--pcap-format pcapng` writes pcapng, which names the interface of each frame
 and keeps times in nanoseconds; `--pcap-compress gzip|zstd|lz4` compresses the
-slices. [`capfile`](../capfile) writes them.
+slices. [`capfile`](../capfile) writes them. `--pcap-slice-aligned` cuts at
+multiples of the seconds on the UTC clock, so 3600 gives one file per hour;
+`--stop-slices <n>` ends the run with the n-th slice.
 `--pcap-publish <url> --pcap-key <key>` sends each finished slice with an HTTP
 `PUT` to `<url>/<key>`, the REST port of a Zenoh router such as the local
 island, content type `application/vnd.tcpdump.pcap` for a pcap file, retried on failure;

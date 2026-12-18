@@ -21,6 +21,6 @@ pub use crate::error::Error;
 pub use crate::pipeline::{Decapsulation, Pipeline};
 pub use crate::run::{run, OutputFile, RecordSink, Stats};
 pub use crate::source::{
-    CaptureOptions, CaptureStats, FileCapture, Frame, FrameSource, LinkType, LiveCapture,
-    MultiCapture, UdpFrames,
+    CaptureOptions, CaptureStats, FileCapture, Frame, FrameSource, LimitedSource, Limits, LinkType,
+    LiveCapture, MultiCapture, UdpFrames,
 };
