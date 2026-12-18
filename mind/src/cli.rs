@@ -34,6 +34,17 @@ pub struct Opt {
     #[arg(long, value_name = "DIR")]
     pub dictionary: Option<PathBuf>,
 
+    /// Decode only this interface of the dictionary. May be given more than
+    /// once. Packets of the others are published undecoded; --filter keeps
+    /// them out altogether.
+    #[arg(long, value_name = "INTERFACE", conflicts_with_all = ["no_decode", "tap_only"])]
+    pub decode: Vec<String>,
+
+    /// Do not decode this interface of the dictionary. May be given more than
+    /// once.
+    #[arg(long, value_name = "INTERFACE", conflicts_with = "tap_only")]
+    pub no_decode: Vec<String>,
+
     /// BPF filter applied to the capture, for example "udp port 40100".
     #[arg(long, value_name = "EXPR")]
     pub filter: Option<String>,

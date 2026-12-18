@@ -239,3 +239,58 @@ fn no_files_is_an_empty_dictionary() {
         "no interface found under the files given: expected sub-directories containing metadata.json"
     );
 }
+
+#[test]
+fn a_port_passes_to_the_interface_that_is_kept() {
+    let metadata =
+        r#"{"port": 4000, "message_type": {"start": 0, "stop": 8, "values": {"1": "Ping"}}}"#;
+    let message = r#"{"fields": {}}"#;
+    let mut dictionary = Dictionary::from_files([
+        ("ONE/metadata.json", metadata),
+        ("ONE/messages/Ping.json", message),
+        ("TWO/metadata.json", metadata),
+        ("TWO/messages/Ping.json", message),
+    ])
+    .expect("builds");
+    let name = |d: &Dictionary| d.interface_for_port(4000).map(|i| i.name.clone());
+    assert_eq!(name(&dictionary).as_deref(), Some("ONE"));
+    dictionary.retain(|i| i.name != "ONE");
+    assert_eq!(name(&dictionary).as_deref(), Some("TWO"));
+    assert!(dictionary.interface("ONE").is_none());
+    assert_eq!(dictionary.interface("TWO").unwrap().messages().len(), 1);
+    dictionary.retain(|_| false);
+    assert_eq!(name(&dictionary), None);
+    assert!(dictionary.interfaces().is_empty());
+}
+
+#[test]
+fn a_packet_between_two_interfaces_stays_with_the_one_it_comes_from() {
+    let metadata = |port: u16| {
+        format!(
+            r#"{{"port": {port}, "message_type": {{"start": 0, "stop": 8, "values": {{"1": "Ping"}}}}}}"#
+        )
+    };
+    let all = Dictionary::from_files([
+        ("ONE/metadata.json", metadata(4001)),
+        ("TWO/metadata.json", metadata(4002)),
+    ])
+    .expect("builds");
+    let owner = |d: &Dictionary, source, destination| {
+        let interface = d.interface_for_ports(source, destination);
+        interface.map(|i| i.name.clone())
+    };
+    let one = Some("ONE".to_string());
+    let two = Some("TWO".to_string());
+    assert_eq!(owner(&all, 4001, 4002), one);
+    assert_eq!(owner(&all, 4002, 4001), two);
+    let mut kept = all.clone();
+    kept.retain(|i| i.name == "TWO");
+    // From ONE, so not TWO's to decode.
+    assert_eq!(owner(&kept, 4001, 4002), None);
+    assert_eq!(owner(&kept, 4002, 4001), two);
+    assert_eq!(owner(&kept, 5000, 4002), two);
+    assert_eq!(owner(&kept, 5000, 4001), None);
+    // Choosing again does not bring the port back.
+    kept.retain(|_| true);
+    assert_eq!(owner(&kept, 4001, 4002), None);
+}

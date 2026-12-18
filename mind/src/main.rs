@@ -94,7 +94,11 @@ fn start(opt: Opt) -> Result<bool, StartError> {
     if opt.tap_only {
         return Ok(tap(&opt)?);
     }
-    let dictionary = mind::dictionary::load(opt.dictionary.clone()).map_err(Error::from)?;
+    let choice = mind::dictionary::Choice {
+        only: opt.decode.clone(),
+        without: opt.no_decode.clone(),
+    };
+    let dictionary = mind::dictionary::load(opt.dictionary.clone(), &choice)?;
     let version = RecordVersion::from_env().map_err(Error::RecordVersion)?;
     mind::goat::register(dictionary.as_deref(), version);
     if version == RecordVersion::Text {
