@@ -220,7 +220,7 @@ sudo BITE_DICT_PATH=/path/to/dictionary ./target/release/mind eth0
 | `--stats-interval <n>` | log each interface's frame rate and losses every n seconds; default 60, 0 for never. [docs/tap.md](docs/tap.md#knowing-whether-frames-were-lost) |
 | `--queue-frames <n>`, `--queue-mb <n>` | with several interfaces, how much may wait to be decoded before frames are dropped; default 65536 and 256 |
 | `--stop-packets <n>`, `-c`; `--stop-seconds <n>`; `--stop-slices <n>` | stop after that many frames, seconds of capture, or finished pcap slices, whichever comes first |
-| `--snaplen <bytes>`, `-s` | keep only the first bytes of each frame, for example the headers; a packet that is cut is not decoded |
+| `--snaplen <bytes>`, `-s` | keep only the first bytes of each frame, for example the headers; a packet that is cut is not decoded, and is counted as malformed |
 | `--link-type <type>`, `-y` | capture with this link type, one of those `--list-link-types` gives |
 | `--list-interfaces`, `-D`; `<interface> --list-link-types`, `-L` | print the interfaces, or an interface's link types, and exit |
 | `--print-filter`, `-d` | print the program `--filter` compiles to, and exit |

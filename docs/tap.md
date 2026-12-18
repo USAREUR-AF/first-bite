@@ -90,7 +90,9 @@ address, never to a capture interface.
 
 Every `--stats-interval` seconds (default 60) and at shutdown, `mind` logs one
 line per interface, with `--tap-only` as well. The rate is what the kernel saw
-since the last line; `--stats-interval 1` shows it every second:
+since an earlier line; `--stats-interval 1` shows it about every second. With
+several interfaces the counters are read once a second, and a line without a
+newer reading, or at shutdown soon after the last one, has no rate:
 
 ```text
 capture enp3s0: 1200344 seen by kernel, 0 dropped by kernel, 0 by interface, 0 in queue; 20005 frames per second

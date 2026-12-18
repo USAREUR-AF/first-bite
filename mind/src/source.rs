@@ -4,7 +4,7 @@ use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -55,6 +55,8 @@ pub struct CaptureStats {
     pub interface_dropped: u64,
     /// Frames dropped in this process because the pipeline was behind.
     pub queue_dropped: u64,
+    /// When the kernel's counts were read; `None` if they have not been yet.
+    pub read_at: Option<Instant>,
 }
 
 impl CaptureStats {
@@ -206,6 +208,7 @@ impl LiveCapture {
             stats.received = u64::from(kernel.received);
             stats.kernel_dropped = u64::from(kernel.dropped);
             stats.interface_dropped = u64::from(kernel.if_dropped);
+            stats.read_at = Some(Instant::now());
         }
         stats
     }
@@ -358,11 +361,9 @@ struct QueuedFrame {
     device: usize,
 }
 
-#[derive(Default)]
 struct SharedStats {
-    received: AtomicU64,
-    kernel_dropped: AtomicU64,
-    interface_dropped: AtomicU64,
+    /// The last counts read from the kernel, with the time of the reading.
+    kernel: Mutex<CaptureStats>,
     queue_dropped: AtomicU64,
 }
 
@@ -389,7 +390,13 @@ impl MultiCapture {
         let mut stats = Vec::new();
         for (index, device) in devices.iter().enumerate() {
             let capture = LiveCapture::open(device, options)?;
-            let shared = Arc::new(SharedStats::default());
+            let shared = Arc::new(SharedStats {
+                kernel: Mutex::new(CaptureStats {
+                    device: device.clone(),
+                    ..CaptureStats::default()
+                }),
+                queue_dropped: AtomicU64::new(0),
+            });
             stats.push(Arc::clone(&shared));
             let sender = sender.clone();
             let budget = Arc::clone(&budget);
@@ -453,14 +460,7 @@ fn capture_thread(
         }
         if refreshed.elapsed() >= STATS_INTERVAL {
             refreshed = Instant::now();
-            let stats = capture.capture_stats();
-            shared.received.store(stats.received, Ordering::Relaxed);
-            shared
-                .kernel_dropped
-                .store(stats.kernel_dropped, Ordering::Relaxed);
-            shared
-                .interface_dropped
-                .store(stats.interface_dropped, Ordering::Relaxed);
+            *shared.kernel.lock().unwrap_or_else(|e| e.into_inner()) = capture.capture_stats();
         }
     }
 }
@@ -493,15 +493,15 @@ impl FrameSource for MultiCapture {
     }
 
     fn stats(&mut self) -> Vec<CaptureStats> {
-        self.devices
+        self.stats
             .iter()
-            .zip(&self.stats)
-            .map(|(device, shared)| CaptureStats {
-                device: device.clone(),
-                received: shared.received.load(Ordering::Relaxed),
-                kernel_dropped: shared.kernel_dropped.load(Ordering::Relaxed),
-                interface_dropped: shared.interface_dropped.load(Ordering::Relaxed),
+            .map(|shared| CaptureStats {
                 queue_dropped: shared.queue_dropped.load(Ordering::Relaxed),
+                ..shared
+                    .kernel
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
             })
             .collect()
     }
