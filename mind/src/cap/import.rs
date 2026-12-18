@@ -84,8 +84,11 @@ pub fn run(opt: &CapImportOpt) -> Result<(), String> {
     if broken > 0 {
         return Err(format!("{name}: bytes were left out in {broken} places"));
     }
-    if packets == 0 && opt.regex.is_some() {
-        return Err(format!("{name}: the regular expression matches nothing"));
+    if packets == 0 {
+        return Err(match opt.regex {
+            Some(_) => format!("{name}: the regular expression matches nothing"),
+            None => format!("{name}: no packet found; a line is an offset and bytes, or bytes alone with --offsets none"),
+        });
     }
     Ok(())
 }

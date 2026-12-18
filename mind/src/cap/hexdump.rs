@@ -307,14 +307,18 @@ impl HexDump {
         })
     }
 
-    /// The bytes at the start of `text`: groups of one to four bytes.
+    /// The bytes at the start of `text`, in groups. A group of more than four
+    /// bytes counts only if the first one is as long: a longer word after
+    /// short groups is the line's text.
     fn bytes(&self, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
+        let mut first = None;
         // After each group, where it ends and how many bytes there are.
         let mut ends = Vec::new();
         for (at, word) in words(text) {
-            if !matches!(word.len(), 2 | 4 | 6 | 8) || !word.bytes().all(|b| b.is_ascii_hexdigit())
-            {
+            let longest = *first.get_or_insert(word.len().max(8));
+            let whole = !word.is_empty() && word.len() % 2 == 0 && word.len() <= longest;
+            if !whole || !word.bytes().all(|b| b.is_ascii_hexdigit()) {
                 break;
             }
             let mut group: Vec<u8> = (0..word.len())
@@ -369,6 +373,28 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn groups_may_be_as_long_as_the_first_one() {
+        let bytes: Vec<u8> = (0..20).collect();
+        // As xxd -g8 and -g16 write 20 bytes.
+        let eights = "0000: 0001020304050607 08090a0b0c0d0e0f  ..\n0010: 10111213  ..\n";
+        let sixteen = "0000: 000102030405060708090a0b0c0d0e0f  ..\n0010: 10111213  ..\n";
+        assert_eq!(data(rules(), eights), [&bytes[..]]);
+        assert_eq!(data(rules(), sixteen), [&bytes[..]]);
+        // As xxd -p.
+        let mut plain = rules();
+        plain.offsets = Offsets::None;
+        let text = "000102030405060708090a0b0c0d0e0f\n10111213\n";
+        assert_eq!(data(plain, text), [bytes]);
+        // Text that looks like hex after short groups.
+        let text = "0000: 3132 3334 3536 3738 3930  1234567890\n";
+        assert_eq!(data(rules(), text), [b"1234567890".to_vec()]);
+        let mut little = rules();
+        little.little_endian = true;
+        let text = "0000: 0706050403020100\n";
+        assert_eq!(data(little, text), [(0..8).collect::<Vec<u8>>()]);
+    }
+
     use super::*;
 
     fn rules() -> Rules {
