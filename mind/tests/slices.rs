@@ -792,3 +792,36 @@ fn a_late_frame_stays_in_its_aligned_slice() {
     let counts: Vec<usize> = slices.iter().map(|path| read_pcap(path).1.len()).collect();
     assert_eq!(counts, [2, 1]);
 }
+
+#[test]
+fn a_slice_is_not_sent_where_a_redirect_points() {
+    let dir = scratch("redirect");
+    let elsewhere = TcpListener::bind("127.0.0.1:0").unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let target = format!("http://{}/taken", elsewhere.local_addr().unwrap());
+    let island = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", island.local_addr().unwrap());
+    thread::spawn(move || {
+        // 307 asks for the same method and body at the other address.
+        let (mut stream, _) = island.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 307 X\r\nlocation: {target}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
+        .unwrap();
+    });
+    let publisher = SlicePublisher::spawn(publish_options(url, 0)).unwrap();
+    {
+        let mut writer = SliceWriter::new(options(&dir), Some(publisher.sender())).unwrap();
+        writer.write(&frame(&udp_frame(b"x"), 0)).unwrap();
+    }
+    // Followed, the redirect would wait for an answer that never comes.
+    let counts = publisher.finish(Duration::from_secs(5));
+    let reached = elsewhere.accept().is_ok();
+    assert!(!reached, "the slice went to the address of the redirect");
+    let counts = counts.expect("the redirect is an answer");
+    assert_eq!((counts.published, counts.failed), (0, 1));
+    assert_eq!(finished_slices(&dir, "tap").unwrap().len(), 1);
+}

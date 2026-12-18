@@ -28,10 +28,10 @@ A slice is closed when it covers `TAP_SLICE_SECONDS` of frame time, or with
 holds `--pcap-slice-packets` frames; when it would pass `--pcap-slice-mb`,
 counted before compression; or, for pcap, when the link type of the frames
 changes. A link with no matching frames writes no file.
-A `PUT` that fails (connection refused, an HTTP error status) is retried
-`--pcap-publish-retries` times (default 5), 2 s apart and doubling; a slice that
-still fails stays on disk, in the ring. `{host}` in the key is replaced by the
-host name.
+A `PUT` that fails (connection refused, an HTTP error status, or a redirect,
+which is not followed) is retried `--pcap-publish-retries` times (default 5),
+2 s apart and doubling; a slice that still fails stays on disk, in the ring.
+`{host}` in the key is replaced by the host name.
 
 `--pcap-format pcapng` writes slices that name the interface of each frame, so
 the two directions of a breakout tap stay apart; their names end in `.pcapng`.

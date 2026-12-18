@@ -644,6 +644,8 @@ impl SlicePublisher {
             .map_err(|e| format!("pcap publisher: {e}"))?;
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(30))
+            // A slice goes to the address given and nowhere else.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("pcap publisher: {e}"))?;
         let (sender, receiver) = mpsc::channel();
