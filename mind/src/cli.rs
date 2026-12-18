@@ -54,7 +54,8 @@ pub struct Opt {
     #[arg(long)]
     pub no_gre_decap: bool,
 
-    /// Capture only frames addressed to this host.
+    /// Capture only frames addressed to this host. The interface any is
+    /// always captured so.
     #[arg(long)]
     pub no_promiscuous: bool,
 

@@ -1,5 +1,6 @@
 //! Where frames come from: a live interface, a capture file, or a UDP socket.
 
+use log::info;
 use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -165,6 +166,12 @@ fn timestamp(header: &pcap::PacketHeader, precision: pcap::Precision) -> SystemT
 #[cfg(unix)]
 const IDLE_WAIT: Duration = Duration::from_millis(1);
 
+/// Whether the device can be captured in promiscuous mode. Linux's `any`,
+/// which stands for every interface, cannot, and libpcap refuses to open it so.
+pub fn accepts_promiscuous(device: &str) -> bool {
+    device != "any"
+}
+
 /// Frames from a network interface.
 pub struct LiveCapture {
     capture: pcap::Capture<pcap::Active>,
@@ -175,8 +182,14 @@ pub struct LiveCapture {
 impl LiveCapture {
     /// Open `device`.
     pub fn open(device: &str, options: &CaptureOptions) -> Result<Self, SourceError> {
+        let promiscuous = options.promiscuous && accepts_promiscuous(device);
+        if options.promiscuous && !promiscuous {
+            info!(
+                "capture {device}: not promiscuous: it sees only what the host's interfaces accept"
+            );
+        }
         let mut inactive = pcap::Capture::from_device(device)?
-            .promisc(options.promiscuous)
+            .promisc(promiscuous)
             .immediate_mode(true)
             .buffer_size(i32::try_from(options.buffer_bytes).unwrap_or(i32::MAX))
             .timeout(POLL_INTERVAL.as_millis() as i32)

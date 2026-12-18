@@ -11,7 +11,7 @@
 //! their message types counted.
 
 use crate::decap;
-use crate::source::{Frame, FrameSource, LinkType, SourceError};
+use crate::source::{accepts_promiscuous, Frame, FrameSource, LinkType, SourceError};
 use bite::Dictionary;
 use etherparse::{NetSlice, TransportSlice};
 use serde::Serialize;
@@ -228,6 +228,15 @@ pub struct Survey<'d> {
     last: Option<SystemTime>,
 }
 
+/// The type and payload after the VLAN tags that `ethertype` may announce.
+fn untagged(mut ethertype: u16, mut payload: &[u8]) -> (u16, &[u8]) {
+    while let (0x8100 | 0x88a8, [_, _, high, low, rest @ ..]) = (ethertype, payload) {
+        ethertype = u16::from_be_bytes([*high, *low]);
+        payload = rest;
+    }
+    (ethertype, payload)
+}
+
 impl<'d> Survey<'d> {
     pub fn new(dictionary: Option<&'d Dictionary>) -> Self {
         Survey {
@@ -252,14 +261,9 @@ impl<'d> Survey<'d> {
                 if frame.data.len() < 14 {
                     return;
                 }
-                let mut ethertype = u16::from_be_bytes([frame.data[12], frame.data[13]]);
-                let mut at = 14;
-                // VLAN tags.
-                while matches!(ethertype, 0x8100 | 0x88a8) && frame.data.len() >= at + 4 {
-                    ethertype = u16::from_be_bytes([frame.data[at + 2], frame.data[at + 3]]);
-                    at += 4;
-                }
-                (Some(mac(&frame.data[6..12])), ethertype, &frame.data[at..])
+                let ethertype = u16::from_be_bytes([frame.data[12], frame.data[13]]);
+                let (ethertype, after) = untagged(ethertype, &frame.data[14..]);
+                (Some(mac(&frame.data[6..12])), ethertype, after)
             }
             LinkType::RawIp => (None, 0x0800, frame.data),
             LinkType::LinuxSll | LinkType::LinuxSll2 => {
@@ -267,7 +271,9 @@ impl<'d> Survey<'d> {
                     return;
                 };
                 let source = (cooked.address.len() == 6).then(|| mac(cooked.address));
-                (source, cooked.protocol.unwrap_or(0), cooked.payload)
+                // libpcap puts a VLAN tag back after this header.
+                let (ethertype, after) = untagged(cooked.protocol.unwrap_or(0), cooked.payload);
+                (source, ethertype, after)
             }
         };
         if ethertype == 0x0806 {
@@ -503,6 +509,9 @@ pub fn run(opt: &crate::cli::DiscoverOpt) -> std::process::ExitCode {
             "mind discover: listening for {} s; nothing is sent",
             opt.seconds
         );
+        if !opt.iface.as_deref().is_some_and(accepts_promiscuous) {
+            eprintln!("mind discover: any sees only what the host's interfaces accept");
+        }
     }
     let report = match survey(source.as_mut(), dictionary.as_ref(), limit) {
         Ok(report) => report,
