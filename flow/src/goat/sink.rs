@@ -14,7 +14,7 @@ use crate::config::SubscriberConfig;
 use crate::error::Problem;
 use crate::sink::{Sink, SinkError};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use cotify::times::rfc3339;
 use log::{debug, error, info, warn};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::sync::OnceCell;
 use zenoh::bytes::Encoding;
 
@@ -48,7 +49,7 @@ pub struct GoatSink {
     /// The record keys of the dictionary's messages: the only keys written.
     record_keys: HashSet<String>,
     config_digest: String,
-    started: DateTime<Utc>,
+    started: OffsetDateTime,
     counters: Arc<Counters>,
     session: OnceCell<zenoh::Session>,
 }
@@ -95,7 +96,7 @@ impl GoatSink {
             declarations,
             record_keys,
             config_digest,
-            started: Utc::now(),
+            started: OffsetDateTime::now_utc(),
             counters: Arc::new(Counters::default()),
             session: OnceCell::new(),
         })
@@ -191,7 +192,7 @@ pub fn announcement(
 fn heartbeat(
     config: &GoatConfig,
     version: &str,
-    started: DateTime<Utc>,
+    started: OffsetDateTime,
     counters: &Counters,
 ) -> Value {
     json!({
@@ -200,8 +201,8 @@ fn heartbeat(
         "instance": config.publish.instance,
         "site": config.publish.site,
         "version": version,
-        "started": started.to_rfc3339(),
-        "time": Utc::now().to_rfc3339(),
+        "started": rfc3339(started),
+        "time": rfc3339(OffsetDateTime::now_utc()),
         "records_published": counters.published.load(Ordering::Relaxed),
         "records_not_decoded": counters.undecoded.load(Ordering::Relaxed),
         "records_failed": counters.failed.load(Ordering::Relaxed),

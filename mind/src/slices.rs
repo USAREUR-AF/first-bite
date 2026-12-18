@@ -13,7 +13,6 @@
 //! a doubling wait; a slice that still fails stays on disk, in the ring.
 
 use crate::source::{CaptureStats, Frame, FrameSource, LinkType, SourceError};
-use chrono::{DateTime, Utc};
 use log::{info, warn};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -21,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 /// The content type a published slice carries.
 pub const PCAP_CONTENT_TYPE: &str = "application/vnd.tcpdump.pcap";
@@ -141,13 +142,7 @@ impl SliceWriter {
 
     fn open(&mut self, started: SystemTime, link: LinkType) -> io::Result<()> {
         self.sequence += 1;
-        let time: DateTime<Utc> = started.into();
-        let name = format!(
-            "{}-{}-{:06}.pcap",
-            self.options.prefix,
-            time.format("%Y%m%dT%H%M%SZ"),
-            self.sequence
-        );
+        let name = slice_name(&self.options.prefix, started, self.sequence);
         let path = self.options.dir.join(&name);
         let part = self.options.dir.join(format!("{name}{PART}"));
         let mut file = BufWriter::new(File::create(&part)?);
@@ -479,4 +474,29 @@ fn publish_loop(
         }
     }
     counts
+}
+
+/// `<prefix>-<UTC start, to the second>-<sequence>.pcap`.
+fn slice_name(prefix: &str, started: SystemTime, sequence: u64) -> String {
+    let time = OffsetDateTime::from(started)
+        .format(format_description!(
+            "[year][month][day]T[hour][minute][second]Z"
+        ))
+        .expect("a date-time has every part the description names");
+    format!("{prefix}-{time}-{sequence:06}.pcap")
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::slice_name;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn a_slice_is_named_by_its_utc_start_to_the_second() {
+        let started = UNIX_EPOCH + Duration::new(1_772_600_767, 999_999_999);
+        assert_eq!(
+            slice_name("wx", started, 7),
+            "wx-20260304T050607Z-000007.pcap"
+        );
+    }
 }

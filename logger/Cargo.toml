@@ -7,10 +7,10 @@ publish.workspace = true
 description = "structured logger shared by the first-bite crates"
 
 [dependencies]
-chrono.workspace = true
 colored.workspace = true
 datamodels.workspace = true
 env_logger.workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true

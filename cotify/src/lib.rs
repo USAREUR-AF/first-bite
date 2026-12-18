@@ -7,6 +7,7 @@
 
 pub mod event;
 pub mod mapping;
+pub mod times;
 
 pub use crate::event::{
     ecef_to_geodetic, event_times, event_xml, record_to_cot, record_to_cot_at, CotError, CotEvent,

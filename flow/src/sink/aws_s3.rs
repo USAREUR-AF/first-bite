@@ -16,8 +16,8 @@ use aws_sdk_s3::error::{DisplayErrorContext, ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{BucketLocationConstraint, CreateBucketConfiguration};
 use aws_sdk_s3::Client;
-use chrono::Utc;
 use log::{debug, info};
+use time::OffsetDateTime;
 
 /// The one region whose buckets are created without a location constraint.
 const REGION_WITHOUT_CONSTRAINT: &str = "us-east-1";
@@ -147,7 +147,7 @@ impl Sink for S3Sink {
     }
 
     async fn send(&self, topic: &str, record: &str) -> Result<(), SinkError> {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let body = self.encoding.encode(record)?;
         let extension = self.encoding.extension();
         for key in [

@@ -8,7 +8,6 @@
 
 use super::config::GoatConfig;
 use super::GoatError;
-use chrono::DateTime;
 use rustls_pki_types::{CertificateDer, UnixTime};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,10 +37,14 @@ pub fn now_unix() -> i64 {
 }
 
 fn utc(unix: i64) -> String {
-    DateTime::from_timestamp(unix, 0).map_or_else(
-        || format!("{unix} s after 1970"),
-        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
-    )
+    match time::OffsetDateTime::from_unix_timestamp(unix) {
+        Ok(time) => time
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute] UTC"
+            ))
+            .expect("a date-time has every part the description names"),
+        Err(_) => format!("{unix} s after 1970"),
+    }
 }
 
 /// Run every check with the clock reading `now` and report each one. A check
@@ -315,6 +318,13 @@ pub(crate) mod tests {
     /// 2027-01-01 00:00 UTC: inside the validity of the fixture certificates,
     /// which run from 2026-11 for a hundred years.
     pub(crate) const NOW: i64 = 1_798_761_600;
+
+    #[test]
+    fn times_are_written_to_the_minute_in_utc() {
+        assert_eq!(utc(1_772_625_659), "2026-03-04 12:00 UTC");
+        assert_eq!(utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc(i64::MAX), format!("{} s after 1970", i64::MAX));
+    }
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -128,9 +128,17 @@ fn assert_position_event(xml: &[u8]) {
     assert_eq!(point["lat"], "64.8378");
     assert_eq!(point["lon"], "-147.7164");
     assert_eq!(point["hae"], "136.5");
-    let time = chrono::DateTime::parse_from_rfc3339(&event["time"]).unwrap();
-    let stale = chrono::DateTime::parse_from_rfc3339(&event["stale"]).unwrap();
-    assert_eq!((stale - time).num_minutes(), 10);
+    let time = time::OffsetDateTime::parse(
+        &event["time"],
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let stale = time::OffsetDateTime::parse(
+        &event["stale"],
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!((stale - time).whole_minutes(), 10);
 }
 
 /// A UDP socket on loopback that waits up to [`WAIT`] for a datagram.

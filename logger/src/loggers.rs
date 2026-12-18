@@ -1,6 +1,7 @@
-use chrono::Utc;
 use env_logger::fmt::Formatter;
 use log::Record;
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 use colored::*;
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,15 @@ pub fn single_line(message: &str) -> Cow<'_, str> {
     Cow::Owned(line)
 }
 
+/// The time at the start of a log line, in UTC, to the millisecond.
+fn log_time(now: OffsetDateTime) -> String {
+    now.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]"
+        ))
+        .expect("a date-time has every part the description names")
+}
+
 pub fn setup_logger(metadata: &LogMetadata) {
     let metadata_json = metadata.to_json().unwrap_or_else(|e| {
         eprintln!("Error converting metadata to JSON: {}", e);
@@ -68,7 +78,7 @@ pub fn setup_logger(metadata: &LogMetadata) {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format(move |buf: &mut Formatter, record: &Record| {
-            let timestamp = Utc::now().format("%Y-%m-%d %H:%M:%S%.3f");
+            let timestamp = log_time(OffsetDateTime::now_utc());
             let message = record.args().to_string();
             let message = single_line(&message);
             let level_str = match record.level() {
@@ -115,8 +125,18 @@ pub fn setup_logger(metadata: &LogMetadata) {
 
 #[cfg(test)]
 mod tests {
-    use super::single_line;
+    use super::{log_time, single_line};
     use std::borrow::Cow;
+    use time::macros::datetime;
+    use time::Duration;
+
+    #[test]
+    fn the_time_is_cut_to_the_millisecond() {
+        let at =
+            |nanos| log_time(datetime!(2026-03-04 12:00:00 UTC) + Duration::nanoseconds(nanos));
+        assert_eq!(at(0), "2026-03-04 12:00:00.000");
+        assert_eq!(at(123_999_999), "2026-03-04 12:00:00.123");
+    }
 
     #[test]
     fn ordinary_text_is_not_copied() {

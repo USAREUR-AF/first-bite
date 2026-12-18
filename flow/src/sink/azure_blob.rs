@@ -14,10 +14,11 @@ use async_trait::async_trait;
 use aws_lc_rs::hmac;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use chrono::{DateTime, Utc};
 use log::{debug, info};
 use reqwest::{Method, StatusCode, Url};
 use std::time::Duration;
+use time::macros::format_description;
+use time::OffsetDateTime;
 
 /// Storage service version sent as `x-ms-version` when `cloud_api_version`
 /// is not set. The request signature follows the rules of 2015-02-21 and
@@ -131,7 +132,10 @@ impl AzureBlobSink {
         body: Option<&[u8]>,
     ) -> Result<(StatusCode, Vec<u8>), SinkError> {
         let mut headers = vec![
-            ("x-ms-date".to_string(), http_date(Utc::now())),
+            (
+                "x-ms-date".to_string(),
+                http_date(OffsetDateTime::now_utc()),
+            ),
             ("x-ms-version".to_string(), self.api_version.clone()),
         ];
         if let Some(blob_type) = blob_type {
@@ -205,8 +209,12 @@ fn service_url(
 }
 
 /// A time in the form HTTP headers carry: `Wed, 04 Mar 2026 12:00:00 GMT`.
-fn http_date(time: DateTime<Utc>) -> String {
-    time.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+fn http_date(time: OffsetDateTime) -> String {
+    time.to_offset(time::UtcOffset::UTC)
+        .format(format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        ))
+        .expect("a date-time has every part the description names")
 }
 
 /// The text a Shared Key signature covers, for service versions 2015-02-21
@@ -280,7 +288,7 @@ impl Sink for AzureBlobSink {
     }
 
     async fn send(&self, topic: &str, record: &str) -> Result<(), SinkError> {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let encoded = self.encoding.encode(record)?;
         let extension = self.encoding.extension();
         for blob in [
@@ -308,7 +316,7 @@ impl Sink for AzureBlobSink {
 mod tests {
     use super::*;
     use crate::test_support::{subscriber, HttpStub};
-    use chrono::TimeZone;
+    use time::macros::datetime;
 
     /// The storage emulator's published development account key.
     const EMULATOR_KEY: &str =
@@ -437,7 +445,7 @@ mod tests {
         let mut headers = vec![
             (
                 "x-ms-date".to_string(),
-                http_date(Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap()),
+                http_date(datetime!(2026-03-04 12:00:00 UTC)),
             ),
             ("x-ms-version".to_string(), "2023-11-03".to_string()),
             ("x-ms-blob-type".to_string(), "BlockBlob".to_string()),
@@ -459,6 +467,25 @@ mod tests {
             sign(&key, &text),
             "kd/GsnOl7NnztXjug7RnarXTFWFeqddTC4KPgBoml3g="
         );
+    }
+
+    #[test]
+    fn the_request_date_is_in_http_form_without_a_fraction_of_a_second() {
+        let at = |unix: i64, nanos: u32| {
+            http_date(
+                OffsetDateTime::from_unix_timestamp(unix).unwrap()
+                    + time::Duration::nanoseconds(i64::from(nanos)),
+            )
+        };
+        assert_eq!(
+            at(1_772_625_600, 999_999_999),
+            "Wed, 04 Mar 2026 12:00:00 GMT"
+        );
+        // A one-digit day keeps its leading zero; every weekday and month is
+        // its three-letter English name.
+        assert_eq!(at(1_767_225_599, 0), "Wed, 31 Dec 2025 23:59:59 GMT");
+        assert_eq!(at(1_782_604_800, 0), "Sun, 28 Jun 2026 00:00:00 GMT");
+        assert_eq!(at(1_788_566_400, 0), "Sat, 05 Sep 2026 00:00:00 GMT");
     }
 
     #[tokio::test]

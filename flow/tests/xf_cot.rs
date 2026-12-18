@@ -11,7 +11,6 @@
 
 use base64::Engine as _;
 use bite::Dictionary;
-use chrono::{DateTime, TimeZone, Utc};
 use flow::config::{parse, SubPubConfigs};
 use flow::xf::Xf;
 use flow::Transform;
@@ -19,6 +18,9 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use time::format_description::well_known::Rfc3339;
+use time::macros::datetime;
+use time::OffsetDateTime;
 
 /// What the two transforms write differently, and on how many of the 502
 /// records.
@@ -91,10 +93,8 @@ fn parts(xml: &str) -> BTreeMap<String, String> {
     }
 }
 
-fn instant(text: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(text)
-        .unwrap()
-        .with_timezone(&Utc)
+fn instant(text: &str) -> OffsetDateTime {
+    OffsetDateTime::parse(text, &Rfc3339).unwrap()
 }
 
 /// A Position payload of the weather-station dictionary.
@@ -170,7 +170,7 @@ fn records() -> Vec<String> {
 fn xf_writes_the_event_cot_writes_but_for_the_recorded_differences() {
     let (cot, xf) = transforms();
     assert_eq!(xf.target(), flow::xf::COT_XML);
-    let now = Utc.with_ymd_and_hms(2026, 3, 4, 12, 0, 0).unwrap();
+    let now = datetime!(2026-03-04 12:00:00 UTC);
     let mut differing: BTreeMap<String, usize> = BTreeMap::new();
     let records = records();
     for record in &records {
@@ -233,7 +233,9 @@ fn a_message_with_no_position_is_refused_by_both() {
     let heartbeat = sample.lines().next().unwrap();
     assert!(cotify::record_to_cot(&cot, heartbeat).is_err());
     assert_eq!(
-        xf.apply_at(heartbeat, Utc::now()).unwrap_err().to_string(),
+        xf.apply_at(heartbeat, OffsetDateTime::now_utc())
+            .unwrap_err()
+            .to_string(),
         "the payload gives no `uid`, which `xf.require` names"
     );
 }
