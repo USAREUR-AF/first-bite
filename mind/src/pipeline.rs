@@ -1,6 +1,6 @@
 //! Turn a captured frame into the record that is published.
 
-use crate::decap::{gre_inner, vxlan_inner, Tunnel};
+use crate::decap::{geneve_inner, gre_inner, slice, vxlan_inner, Tunnel};
 use crate::source::{Frame, LinkType};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -8,7 +8,7 @@ use bite::Dictionary;
 use datamodels::packets::{
     get_packet_metadata, PacketInfoWithParsedMessage, PacketMetadata, Port, RecordVersion,
 };
-use etherparse::{IpNumber, NetSlice, SlicedPacket, TransportSlice};
+use etherparse::{IpNumber, NetSlice, TransportSlice};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -22,6 +22,8 @@ pub struct Decapsulation {
     pub keep_gre: bool,
     /// UDP destination ports that carry VXLAN. Empty: VXLAN is not unwrapped.
     pub vxlan_ports: Vec<u16>,
+    /// UDP destination ports that carry Geneve. Empty: Geneve is not unwrapped.
+    pub geneve_ports: Vec<u16>,
 }
 
 /// The transport packet found in a frame, after any tunnel was unwrapped.
@@ -41,6 +43,7 @@ fn tunnel_name(tunnel: Tunnel) -> &'static str {
         Tunnel::GreEthernet | Tunnel::GreIp => "gre",
         Tunnel::ErspanI | Tunnel::ErspanII | Tunnel::ErspanIII => "erspan",
         Tunnel::Vxlan => "vxlan",
+        Tunnel::Geneve => "geneve",
     }
 }
 
@@ -95,7 +98,7 @@ impl Pipeline {
     }
 
     /// Choose which tunnels are unwrapped. The default unwraps GRE and ERSPAN
-    /// and leaves VXLAN alone.
+    /// and leaves VXLAN and Geneve alone.
     pub fn with_decapsulation(mut self, decapsulation: Decapsulation) -> Self {
         self.decapsulation = decapsulation;
         self
@@ -107,17 +110,13 @@ impl Pipeline {
     }
 
     /// Find the UDP or TCP packet a frame carries. A packet mirrored through
-    /// GRE, ERSPAN or VXLAN is unwrapped first, so the addresses, ports and
+    /// GRE, ERSPAN, VXLAN or Geneve is unwrapped first, so the addresses, ports and
     /// payload are those of the mirrored packet, not of the tunnel.
     fn locate<'a>(&self, link: LinkType, data: &'a [u8]) -> Result<Located<'a>, Skip> {
         let (mut link, mut data) = (link, data);
         let mut tunnel = None;
         for depth in 0..=MAX_TUNNEL_DEPTH {
-            let sliced = match link {
-                LinkType::Ethernet => SlicedPacket::from_ethernet(data),
-                LinkType::RawIp => SlicedPacket::from_ip(data),
-            }
-            .map_err(|e| Skip::Malformed(e.to_string()))?;
+            let sliced = slice(link, data)?;
 
             let (source_ip, destination_ip, ip_payload) = match &sliced.net {
                 Some(NetSlice::Ipv4(ip)) => (
@@ -135,12 +134,14 @@ impl Pipeline {
 
             let inner = match &sliced.transport {
                 Some(TransportSlice::Udp(udp)) => {
-                    let tunnelled = self
-                        .decapsulation
-                        .vxlan_ports
-                        .contains(&udp.destination_port())
-                        .then(|| vxlan_inner(udp.payload()))
-                        .flatten();
+                    let port = udp.destination_port();
+                    let tunnelled = if self.decapsulation.vxlan_ports.contains(&port) {
+                        vxlan_inner(udp.payload())
+                    } else if self.decapsulation.geneve_ports.contains(&port) {
+                        geneve_inner(udp.payload())
+                    } else {
+                        None
+                    };
                     match tunnelled {
                         Some(inner) => inner,
                         None => {

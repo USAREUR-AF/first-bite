@@ -108,6 +108,7 @@ fn start(opt: Opt) -> Result<bool, StartError> {
         .with_decapsulation(Decapsulation {
             keep_gre: opt.no_gre_decap,
             vxlan_ports: opt.vxlan_port.clone(),
+            geneve_ports: opt.geneve_port.clone(),
         });
     let mut output = if opt.output {
         Some(OutputFile::create()?)
@@ -222,7 +223,7 @@ fn start(opt: Opt) -> Result<bool, StartError> {
     );
     if pipeline.unwrapped() > 0 {
         info!(
-            "{} frames arrived inside a GRE, ERSPAN or VXLAN tunnel and were unwrapped",
+            "{} frames arrived inside a GRE, ERSPAN, VXLAN or Geneve tunnel and were unwrapped",
             pipeline.unwrapped()
         );
     }

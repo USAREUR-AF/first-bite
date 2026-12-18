@@ -14,6 +14,10 @@ pub enum LinkType {
     Ethernet,
     /// An IPv4 or IPv6 header with nothing in front of it.
     RawIp,
+    /// A Linux cooked header, version 1 or 2, as a capture on the `any`
+    /// interface has.
+    LinuxSll,
+    LinuxSll2,
 }
 
 /// One captured frame, borrowed from the source that produced it.
@@ -36,7 +40,7 @@ pub enum SourceError {
     Pcap(#[from] pcap::Error),
     #[error("socket: {0}")]
     Io(#[from] std::io::Error),
-    #[error("link type {name} ({number}) is not supported; capture on an Ethernet or raw-IP link")]
+    #[error("link type {name} ({number}) is not supported; capture on an Ethernet, raw-IP or Linux cooked link")]
     UnsupportedLink { name: String, number: i32 },
     #[error("capture on {device} stopped: {reason}")]
     CaptureStopped { device: String, reason: String },
@@ -126,6 +130,8 @@ pub(crate) fn link_type(datalink: pcap::Linktype) -> Result<LinkType, SourceErro
     match datalink {
         pcap::Linktype::ETHERNET => Ok(LinkType::Ethernet),
         pcap::Linktype::RAW | pcap::Linktype::IPV4 | pcap::Linktype::IPV6 => Ok(LinkType::RawIp),
+        pcap::Linktype::LINUX_SLL => Ok(LinkType::LinuxSll),
+        pcap::Linktype::LINUX_SLL2 => Ok(LinkType::LinuxSll2),
         other => Err(SourceError::UnsupportedLink {
             name: other.get_name().unwrap_or_else(|_| "unknown".to_string()),
             number: other.0,

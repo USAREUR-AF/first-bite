@@ -84,9 +84,13 @@ struct CaptureFile(PathBuf);
 
 impl CaptureFile {
     fn write(name: &str, frames: &[Vec<u8>]) -> Self {
+        Self::write_as(pcap::Linktype::ETHERNET, name, frames)
+    }
+
+    fn write_as(link: pcap::Linktype, name: &str, frames: &[Vec<u8>]) -> Self {
         let path =
             std::env::temp_dir().join(format!("mind-test-{}-{name}.pcap", std::process::id()));
-        let capture = pcap::Capture::dead(pcap::Linktype::ETHERNET).unwrap();
+        let capture = pcap::Capture::dead(link).unwrap();
         let mut savefile = capture.savefile(&path).unwrap();
         for (index, frame) in frames.iter().enumerate() {
             let header = pcap::PacketHeader {
@@ -343,6 +347,7 @@ fn vxlan_is_unwrapped_only_on_a_named_port() {
     let pipeline = Pipeline::new(Some(dictionary())).with_decapsulation(mind::Decapsulation {
         keep_gre: false,
         vxlan_ports: vec![4789],
+        ..Default::default()
     });
     let mut ports = Vec::new();
     let mut sink = |record: &PacketInfoWithParsedMessage, _: &str| {
@@ -365,4 +370,59 @@ fn vxlan_is_unwrapped_only_on_a_named_port() {
     let (stats, records) = replay(&file, None);
     assert_eq!(stats.decoded, 0);
     assert_eq!(records[0].dst_port, Port::Number(4789));
+}
+
+#[test]
+fn geneve_is_unwrapped_on_a_named_port() {
+    let heartbeat = hex::decode(HEARTBEAT).unwrap();
+    let mut payload = vec![0x01, 0, 0x65, 0x58, 0, 0, 0x2A, 0, 1, 2, 3, 0];
+    payload.extend(udp_frame(40100, 50000, &heartbeat));
+    let frame = udp_frame(49152, 6081, &payload);
+    let captured = mind::Frame {
+        timestamp: std::time::UNIX_EPOCH,
+        link: mind::LinkType::Ethernet,
+        data: &frame,
+        original_len: frame.len() as u32,
+        interface: None,
+    };
+    let pipeline = Pipeline::new(Some(dictionary())).with_decapsulation(mind::Decapsulation {
+        geneve_ports: vec![6081],
+        ..Default::default()
+    });
+    let record = pipeline.process(&captured).unwrap();
+    assert_eq!(record.tunnel.as_deref(), Some("geneve"));
+    assert_eq!(record.message_type.as_deref(), Some("Heartbeat"));
+    let unnamed = Pipeline::new(Some(dictionary()));
+    assert_eq!(unnamed.process(&captured).unwrap().tunnel, None);
+}
+
+#[test]
+fn cooked_and_labelled_frames_are_decoded() {
+    let heartbeat = hex::decode(HEARTBEAT).unwrap();
+    let frame = udp_frame(40100, 50000, &heartbeat);
+    let packet = &frame[14..];
+    let joined = |head: &[u8], rest: &[u8]| [head, rest].concat();
+    let label = [0x00, 0x06, 0x41, 64];
+    let v1 = [0, 0, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0, 8, 0];
+    let v2 = [8, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0];
+    let mut tagged = frame[..12].to_vec();
+    tagged.extend([0x81, 0x00, 0x00, 0x05, 0x88, 0x47]);
+    tagged.extend(label);
+    let mut pseudowire = frame[..12].to_vec();
+    pseudowire.extend([0x88, 0x47]);
+    pseudowire.extend(label);
+    pseudowire.extend([0; 4]);
+    for (name, link, bytes) in [
+        ("sll", pcap::Linktype::LINUX_SLL, joined(&v1, packet)),
+        ("sll2", pcap::Linktype::LINUX_SLL2, joined(&v2, packet)),
+        ("mpls", pcap::Linktype::ETHERNET, joined(&tagged, packet)),
+        ("pw", pcap::Linktype::ETHERNET, joined(&pseudowire, &frame)),
+    ] {
+        let file = CaptureFile::write_as(link, name, &[bytes]);
+        let (stats, records) = replay(&file, None);
+        assert_eq!((stats.decoded, stats.malformed), (1, 0), "{name}");
+        assert_eq!(records[0].message_type.as_deref(), Some("Heartbeat"));
+        // These are how the link carries the packet, not a mirror's tunnel.
+        assert_eq!(records[0].tunnel, None, "{name}");
+    }
 }

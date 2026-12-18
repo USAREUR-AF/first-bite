@@ -10,9 +10,10 @@
 //! With a dictionary, flows on a port an interface claims are decoded and
 //! their message types counted.
 
+use crate::decap;
 use crate::source::{Frame, FrameSource, LinkType, SourceError};
 use bite::Dictionary;
-use etherparse::{NetSlice, SlicedPacket, TransportSlice};
+use etherparse::{NetSlice, TransportSlice};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
@@ -261,6 +262,13 @@ impl<'d> Survey<'d> {
                 (Some(mac(&frame.data[6..12])), ethertype, &frame.data[at..])
             }
             LinkType::RawIp => (None, 0x0800, frame.data),
+            LinkType::LinuxSll | LinkType::LinuxSll2 => {
+                let Some(cooked) = decap::cooked(frame.link, frame.data) else {
+                    return;
+                };
+                let source = (cooked.address.len() == 6).then(|| mac(cooked.address));
+                (source, cooked.protocol.unwrap_or(0), cooked.payload)
+            }
         };
         if ethertype == 0x0806 {
             if after.len() >= 28 {
@@ -273,21 +281,29 @@ impl<'d> Survey<'d> {
             }
             return;
         }
-        if ethertype != 0x0800 {
+        let mut other = || {
             *self
                 .other_ethertypes
                 .entry(format!("0x{ethertype:04x}"))
                 .or_default() += 1;
+        };
+        let labelled = decap::is_mpls(ethertype);
+        if ethertype != 0x0800 && !labelled {
+            other();
             return;
         }
-        let sliced = match frame.link {
-            LinkType::Ethernet => SlicedPacket::from_ethernet(frame.data),
-            LinkType::RawIp => SlicedPacket::from_ip(frame.data),
+        let sliced = decap::slice(frame.link, frame.data);
+        let ip = match &sliced {
+            Ok(sliced) => match &sliced.net {
+                Some(NetSlice::Ipv4(ip)) => Some(ip),
+                _ => None,
+            },
+            Err(_) => None,
         };
-        let Ok(sliced) = sliced else {
-            return;
-        };
-        let Some(NetSlice::Ipv4(ip)) = &sliced.net else {
+        let (Ok(sliced), Some(ip)) = (&sliced, ip) else {
+            if labelled {
+                other();
+            }
             return;
         };
         let source = ip.header().source_addr();

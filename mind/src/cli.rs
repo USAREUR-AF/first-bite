@@ -44,6 +44,11 @@ pub struct Opt {
     #[arg(long, value_name = "PORT")]
     pub vxlan_port: Vec<u16>,
 
+    /// UDP destination port that carries Geneve-wrapped mirrored traffic
+    /// (commonly 6081). May be given more than once.
+    #[arg(long, value_name = "PORT")]
+    pub geneve_port: Vec<u16>,
+
     /// Do not unwrap GRE or ERSPAN; publish only packets that are UDP or TCP
     /// as captured.
     #[arg(long)]

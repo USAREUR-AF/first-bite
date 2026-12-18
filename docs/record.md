@@ -44,7 +44,7 @@ version 2 JSON (line breaks added):
 | `data_model_version` | string | `"2.0.0"` |
 | `application_version` | string | the version of `mind` |
 | `capture_interface` | string | the network interface the frame was captured on. Present on live capture |
-| `tunnel` | string | `gre`, `erspan` or `vxlan`. Present when the packet was unwrapped from a tunnel |
+| `tunnel` | string | `gre`, `erspan`, `vxlan` or `geneve`. Present when the packet was unwrapped from a tunnel |
 | `dictionary`, `dictionary_version` | string | the dictionary that decoded the message, from its `dictionary.json`. Present on decoded records |
 
 A packet on a port no interface claims is published with `subsystem`,

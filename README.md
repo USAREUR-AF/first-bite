@@ -24,7 +24,7 @@
 
 **first-bite takes binary messages off the wire and hands them, decoded, to
 the software their owner authorises.** It listens on a network tap or a
-switch mirror port, local or tunnelled (ERSPAN, GRE or VXLAN), decodes each
+switch mirror port, local or tunnelled (ERSPAN, GRE, VXLAN or Geneve), decodes each
 fixed-layout message against a dictionary, and publishes one record per
 message on a ZeroMQ PUB socket: typed values, as JSON by default or CBOR. Sinks forward the records to S3-compatible
 storage, Azure Blob, an HTTP endpoint, a Zenoh data fabric or a file, and

@@ -1,12 +1,14 @@
 //! Run an arbitrary captured frame through the pipeline: tunnel unwrapping
-//! (GRE, ERSPAN, VXLAN), transport location, dictionary lookup by port,
+//! (GRE, ERSPAN, VXLAN, Geneve), transport location, dictionary lookup by port,
 //! decoding and the record that is published.
 //!
 //! Input: one byte of options, then the frame as captured.
 //!
 //!   bit 0     the frame starts at an IP header (raw-IP link), not Ethernet
 //!   bit 1     GRE and ERSPAN are left as they are
-//!   bit 2     VXLAN is unwrapped on UDP port 4789
+//!   bit 2     VXLAN is unwrapped on UDP port 4789 and Geneve on 6081
+//!   bit 3     the frame starts with a Linux cooked header, version 1, or
+//!             version 2 if bit 0 is set as well
 //!   bits 4-7  which shipped dictionary is loaded; past the last one, none
 #![no_main]
 
@@ -36,6 +38,11 @@ fn pipelines() -> Vec<Pipeline> {
                     } else {
                         Vec::new()
                     },
+                    geneve_ports: if options & 2 != 0 {
+                        vec![6081]
+                    } else {
+                        Vec::new()
+                    },
                 }),
             );
         }
@@ -51,10 +58,11 @@ fuzz_target!(|data: &[u8]| {
     let dictionaries = pipelines.len() / 4;
     let dictionary = usize::from(options >> 4).min(dictionaries - 1);
     let pipeline = &pipelines[dictionary * 4 + usize::from((options >> 1) & 3)];
-    let link = if options & 1 != 0 {
-        LinkType::RawIp
-    } else {
-        LinkType::Ethernet
+    let link = match options & 0b1001 {
+        0b0000 => LinkType::Ethernet,
+        0b0001 => LinkType::RawIp,
+        0b1000 => LinkType::LinuxSll,
+        _ => LinkType::LinuxSll2,
     };
     let frame = Frame {
         timestamp: UNIX_EPOCH,
