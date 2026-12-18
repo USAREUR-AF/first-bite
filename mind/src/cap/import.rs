@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use capfile::pcap_file::pcap::PcapTsResolution;
-use capfile::{NewCapture, NewPacket, Record, ToPcap};
+use capfile::{NewCapture, NewInterface, NewPacket, Record, ToPcap};
 
 use super::headers::Headers;
 use super::hexdump::{Found, HexDump, HexPacket, Offsets, Rules};
@@ -192,8 +192,13 @@ impl<'a> Output<'a> {
         let failed = |e| write_error(&opt.output, e);
         let headers = Headers::new(&opt.headers, opt.link_type)?;
         let snaplen = opt.max_packet + headers.as_ref().map_or(0, Headers::longest);
-        let (new, head) = NewCapture::new(opt.link_type, snaplen, opt.interface_name.as_deref())
-            .map_err(failed)?;
+        let (new, head) = NewCapture::new(&NewInterface {
+            link_type: opt.link_type,
+            snaplen,
+            name: opt.interface_name.as_deref(),
+            ..Default::default()
+        })
+        .map_err(failed)?;
         let inputs = std::slice::from_ref(&opt.input);
         let mut output = Output {
             opt,

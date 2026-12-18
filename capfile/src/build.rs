@@ -34,6 +34,18 @@ pub struct NewPacket<'a> {
     pub id: Option<u64>,
 }
 
+/// An interface to describe. The default has link type 0 and no limit.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NewInterface<'a> {
+    pub link_type: u32,
+    /// The most bytes captured of a packet; 0 is no limit.
+    pub snaplen: u32,
+    pub name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    /// The libpcap filter expression its packets were captured with.
+    pub filter: Option<&'a str>,
+}
+
 /// One section whose interfaces' times count nanoseconds.
 pub struct NewCapture {
     parser: PcapNgParser,
@@ -42,44 +54,42 @@ pub struct NewCapture {
 
 impl NewCapture {
     /// The section header and the first interface description, which the file
-    /// starts with, and the builder of its packets. A snaplen of 0 is no
-    /// limit.
-    pub fn new(
-        link_type: u32,
-        snaplen: u32,
-        interface_name: Option<&str>,
-    ) -> Result<(Self, Vec<Record>), Error> {
+    /// starts with, and the builder of its packets.
+    pub fn new(first: &NewInterface<'_>) -> Result<(Self, Vec<Record>), Error> {
         let section = section_header(E)?;
         let (_, parser) = PcapNgParser::new(section.bytes()).map_err(|e| crate::malformed(0, e))?;
         let mut new = NewCapture {
             parser,
             interfaces: 0,
         };
-        let (_, interface) = new.interface(link_type, snaplen, interface_name)?;
+        let (_, interface) = new.interface(first)?;
         Ok((new, vec![section, interface]))
     }
 
     /// Another interface: its number and its description, which goes before
     /// its packets.
-    pub fn interface(
-        &mut self,
-        link_type: u32,
-        snaplen: u32,
-        name: Option<&str>,
-    ) -> Result<(u32, Record), Error> {
-        let link_type = u16::try_from(link_type).map_err(|_| {
+    pub fn interface(&mut self, i: &NewInterface<'_>) -> Result<(u32, Record), Error> {
+        let link_type = u16::try_from(i.link_type).map_err(|_| {
             Error::Unencodable(format!(
-                "link type {link_type} is wider than a pcapng interface's 16 bits"
+                "link type {} is wider than a pcapng interface's 16 bits",
+                i.link_type
             ))
         })?;
         let mut body = Vec::new();
         body.extend(put_u16(E, link_type));
         body.extend(put_u16(E, 0));
-        body.extend(put_u32(E, snaplen));
-        if let Some(name) = name {
+        body.extend(put_u32(E, i.snaplen));
+        if let Some(name) = i.name {
             option(&mut body, 2, name.as_bytes())?; // if_name
         }
+        if let Some(description) = i.description {
+            option(&mut body, 3, description.as_bytes())?; // if_description
+        }
         option(&mut body, 9, &[9])?; // if_tsresol: 10^-9 s
+        if let Some(filter) = i.filter {
+            // if_filter; its first octet, 0, says a libpcap expression follows.
+            option(&mut body, 11, &[&[0], filter.as_bytes()].concat())?;
+        }
         option(&mut body, 0, &[])?;
         let record = self.record(framed(E, 1, &body))?;
         let number = self.interfaces;

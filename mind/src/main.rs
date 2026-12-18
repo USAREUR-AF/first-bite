@@ -5,9 +5,9 @@ use datamodels::packets::{
 use flow::{Publishers, SubPubs, Subscribers};
 use log::{error, info, warn};
 use logger::loggers::setup_logger;
-use mind::cli::{Command, Opt};
+use mind::cli::{CaptureFormat, Command, Opt};
 use mind::slices::{
-    expand_key, PublishOptions, SliceOptions, SlicePublisher, SliceWriter, TeeSource,
+    expand_key, Notes, PublishOptions, SliceOptions, SlicePublisher, SliceWriter, TeeSource,
 };
 use mind::splash::print_splash_screen;
 use mind::{
@@ -247,6 +247,28 @@ fn slices(opt: &Opt) -> Result<(Option<SliceWriter>, Option<SlicePublisher>), Er
             "--pcap-slice-aligned needs --pcap-slice-seconds of at least 1".to_string(),
         ));
     }
+    let notes = Notes {
+        comments: opt.pcap_comment.clone(),
+        descriptions: opt.pcap_describe.clone(),
+        filter: opt.filter.clone(),
+    };
+    if opt.pcap_format != CaptureFormat::Pcapng
+        && !(notes.comments.is_empty() && notes.descriptions.is_empty())
+    {
+        return Err(Error::Slices(
+            "--pcap-comment and --pcap-describe need --pcap-format pcapng; pcap keeps neither"
+                .to_string(),
+        ));
+    }
+    if let Some((name, _)) = notes
+        .descriptions
+        .iter()
+        .find(|(name, _)| !opt.device_name.contains(name))
+    {
+        return Err(Error::Slices(format!(
+            "--pcap-describe names {name}, which is not an interface of this capture"
+        )));
+    }
     if opt.pcap_keep == 0 {
         return Err(Error::Slices("--pcap-keep must be at least 1".to_string()));
     }
@@ -277,6 +299,7 @@ fn slices(opt: &Opt) -> Result<(Option<SliceWriter>, Option<SlicePublisher>), Er
             keep: opt.pcap_keep,
             format: opt.pcap_format,
             compress: opt.pcap_compress,
+            notes,
         },
         publisher.as_ref().map(SlicePublisher::sender),
     )

@@ -4,14 +4,23 @@ mod vectors;
 
 use std::time::Duration;
 
-use capfile::{Direction, NewCapture, NewPacket, Writer};
+use capfile::{Direction, NewCapture, NewInterface, NewPacket, Writer};
 use vectors::{epb, idb, shb, Order, END_OF_OPTIONS};
 
 const O: Order = Order::Little;
 
+fn interface(link_type: u32, snaplen: u32, name: Option<&str>) -> NewInterface<'_> {
+    NewInterface {
+        link_type,
+        snaplen,
+        name,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn a_built_file_has_the_draft_layout() {
-    let (mut new, head) = NewCapture::new(1, 100, Some("sensor")).expect("builds");
+    let (mut new, head) = NewCapture::new(&interface(1, 100, Some("sensor"))).expect("builds");
     let mut w = Writer::new(Vec::new());
     for r in &head {
         w.write(r).expect("writes");
@@ -59,9 +68,9 @@ fn a_built_file_has_the_draft_layout() {
 
 #[test]
 fn what_the_fields_cannot_hold_is_refused() {
-    assert!(NewCapture::new(65536, 0, None).is_err());
-    assert!(NewCapture::new(1, 0, Some(&"n".repeat(65536))).is_err());
-    let (mut new, _) = NewCapture::new(1, 0, None).expect("builds");
+    assert!(NewCapture::new(&interface(65536, 0, None)).is_err());
+    assert!(NewCapture::new(&interface(1, 0, Some(&"n".repeat(65536)))).is_err());
+    let (mut new, _) = NewCapture::new(&interface(1, 0, None)).expect("builds");
     let late = NewPacket {
         time: Duration::from_secs(1 << 40),
         ..Default::default()
@@ -82,12 +91,17 @@ fn what_the_fields_cannot_hold_is_refused() {
 
 #[test]
 fn a_section_holds_packets_of_several_interfaces() {
-    let (mut new, head) = NewCapture::new(1, 0, Some("a")).expect("builds");
+    let (mut new, head) = NewCapture::new(&interface(1, 0, Some("a"))).expect("builds");
     let mut w = Writer::new(Vec::new());
     for r in &head {
         w.write(r).expect("writes");
     }
-    let (number, record) = new.interface(1, 9, Some("b")).expect("builds");
+    let second = NewInterface {
+        description: Some("uplink"),
+        filter: Some("udp"),
+        ..interface(1, 9, Some("b"))
+    };
+    let (number, record) = new.interface(&second).expect("builds");
     assert_eq!(number, 1);
     w.write(&record).expect("writes");
     for interface in [1, 0] {
@@ -102,7 +116,17 @@ fn a_section_holds_packets_of_several_interfaces() {
     let expected = [
         shb(O, &[]),
         idb(O, 0, &[(2, b"a"), (9, &[9]), END_OF_OPTIONS]),
-        idb(O, 9, &[(2, b"b"), (9, &[9]), END_OF_OPTIONS]),
+        idb(
+            O,
+            9,
+            &[
+                (2, b"b"),
+                (3, b"uplink"),
+                (9, &[9]),
+                (11, b"\0udp"),
+                END_OF_OPTIONS,
+            ],
+        ),
         epb(O, 1, 0, b"abcd", 4, &[]),
         epb(O, 0, 0, b"abcd", 4, &[]),
     ]
@@ -112,7 +136,7 @@ fn a_section_holds_packets_of_several_interfaces() {
 
 #[test]
 fn a_cut_packet_keeps_its_original_length() {
-    let (mut new, _) = NewCapture::new(1, 4, None).expect("builds");
+    let (mut new, _) = NewCapture::new(&interface(1, 4, None)).expect("builds");
     let packet = NewPacket {
         data: b"abcd",
         original_len: Some(1500),

@@ -3,7 +3,7 @@
 use etherparse::PacketBuilder;
 use mind::cli::{CaptureFormat, CompressKind};
 use mind::slices::{
-    check_publish, content_type, expand_key, finished_slices, PublishOptions, SliceOptions,
+    check_publish, content_type, expand_key, finished_slices, Notes, PublishOptions, SliceOptions,
     SlicePublisher, SliceWriter, PCAP_CONTENT_TYPE,
 };
 use mind::source::SourceError;
@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -58,6 +58,7 @@ fn options(dir: &Path) -> SliceOptions {
         stop_after: None,
         format: CaptureFormat::Pcap,
         compress: CompressKind::None,
+        notes: Notes::default(),
     }
 }
 
@@ -668,6 +669,98 @@ fn a_limited_source_ends_after_its_duration() {
     assert!(source.finished());
     assert!(frames > 0);
     assert!(started.elapsed() >= Duration::from_millis(200));
+}
+
+#[test]
+fn a_pcapng_slice_says_what_was_captured_and_why() {
+    let dir = scratch("notes");
+    let data = udp_frame(b"x");
+    let notes = Notes {
+        comments: vec!["first".into(), "second".into()],
+        descriptions: vec![("tap1".into(), "north link".into())],
+        filter: Some("udp port 47000".into()),
+    };
+    {
+        let options = SliceOptions {
+            format: CaptureFormat::Pcapng,
+            notes,
+            ..options(&dir)
+        };
+        let mut writer = SliceWriter::new(options, None).unwrap();
+        for (second, interface) in [(0, "tap0"), (1, "tap1"), (60, "tap1")] {
+            let frame = Frame {
+                interface: Some(interface),
+                ..frame(&data, second)
+            };
+            writer.write(&frame).unwrap();
+        }
+    }
+    let slices = finished_slices(&dir, "tap").unwrap();
+    let described = |report: &serde_json::Value| -> Vec<serde_json::Value> {
+        let interfaces = report["interfaces"].as_array().unwrap().iter();
+        interfaces.map(|i| i["description"].clone()).collect()
+    };
+    let first = info(&slices[0]);
+    assert_eq!(
+        described(&first),
+        [serde_json::Value::Null, "north link".into()]
+    );
+    assert_eq!(described(&info(&slices[1])), ["north link"]);
+    for slice in &slices {
+        let comments = info(slice)["capture_comments"].to_string();
+        assert!(comments.contains("first") && comments.contains("second"));
+        let filter = b"\x0b\0\x0f\0\0udp port 47000";
+        let bytes = fs::read(slice).unwrap();
+        assert!(bytes.windows(filter.len()).any(|w| w == filter));
+    }
+}
+
+#[test]
+fn notes_that_would_be_lost_are_refused() {
+    let comment = ["--pcap-comment", "why"];
+    assert_eq!(run_tap("note-pcap", "3", &comment), (Some(1), vec![]));
+    let describe = ["--pcap-format", "pcapng", "--pcap-describe", "eth9=north"];
+    assert_eq!(run_tap("note-iface", "3", &describe).0, Some(1));
+    let no_name = ["--pcap-format", "pcapng", "--pcap-describe", "=north"];
+    assert_eq!(run_tap("note-name", "3", &no_name).0, Some(2));
+}
+
+#[test]
+fn frames_are_read_from_standard_input() {
+    let dir = scratch("stdin");
+    fs::create_dir_all(&dir).unwrap();
+    let example = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/weather-station.pcap"
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mind"))
+        .args(["--pcap-file", "-", "--tap-only", "--pcap-dir"])
+        .arg(&dir)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(&fs::read(example).unwrap()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let slices = finished_slices(&dir, "capture").unwrap();
+    let frames: usize = slices.iter().map(|path| read_pcap(path).1.len()).sum();
+    assert_eq!(frames, read_pcap(Path::new(example)).1.len());
+}
+
+#[test]
+fn a_frame_pcap_cannot_hold_leaves_no_file_of_its_own() {
+    let dir = scratch("late");
+    let data = udp_frame(b"x");
+    {
+        let mut writer = SliceWriter::new(options(&dir), None).unwrap();
+        // Past 2106, where a pcap time ends.
+        let late = 3_000_000_000;
+        assert!(writer.write(&frame(&data, late)).is_err());
+        assert!(writer.write(&frame(&data, late + 1)).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+    assert_eq!(finished_slices(&dir, "tap").unwrap().len(), 1);
 }
 
 #[test]

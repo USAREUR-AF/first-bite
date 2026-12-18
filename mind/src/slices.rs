@@ -18,7 +18,7 @@ use crate::cap::output;
 use crate::cli::{CaptureFormat, CompressKind};
 use crate::source::{CaptureStats, Frame, FrameSource, LinkType, SourceError};
 use capfile::pcap_file::pcap::PcapTsResolution;
-use capfile::{CompressedWriter, NewCapture, NewPacket, Record, ToPcap, Writer};
+use capfile::{CompressedWriter, NewCapture, NewInterface, NewPacket, Record, ToPcap, Writer};
 use chrono::{DateTime, Utc};
 use log::{info, warn};
 use std::fs::{self, File};
@@ -59,6 +59,34 @@ pub struct SliceOptions {
     pub stop_after: Option<u64>,
     pub format: CaptureFormat,
     pub compress: CompressKind,
+    /// What a pcapng slice says of itself; pcap keeps none of it.
+    pub notes: Notes,
+}
+
+/// What each pcapng slice says of the capture.
+#[derive(Debug, Clone, Default)]
+pub struct Notes {
+    pub comments: Vec<String>,
+    /// Interface names and their descriptions.
+    pub descriptions: Vec<(String, String)>,
+    /// The filter expression the frames were captured with.
+    pub filter: Option<String>,
+}
+
+impl Notes {
+    fn interface<'a>(&'a self, frame: &Frame<'a>) -> NewInterface<'a> {
+        let described = |name: &str| {
+            let mut all = self.descriptions.iter();
+            all.find(|(n, _)| n == name).map(|(_, d)| d.as_str())
+        };
+        NewInterface {
+            link_type: network(frame.link),
+            snaplen: SNAPLEN,
+            name: frame.interface,
+            description: frame.interface.and_then(described),
+            filter: self.filter.as_deref(),
+        }
+    }
 }
 
 struct OpenSlice {
@@ -85,9 +113,14 @@ impl Records {
     /// its packets.
     fn new(
         format: CaptureFormat,
+        notes: &Notes,
         frame: &Frame<'_>,
     ) -> Result<(Self, Vec<Record>), capfile::Error> {
-        let (new, described) = NewCapture::new(network(frame.link), SNAPLEN, frame.interface)?;
+        let (new, mut described) = NewCapture::new(&notes.interface(frame))?;
+        if !notes.comments.is_empty() {
+            let comments: Vec<&str> = notes.comments.iter().map(String::as_str).collect();
+            described[0] = described[0].with_comments(&comments)?;
+        }
         let mut records = Records {
             new,
             to_pcap: match format {
@@ -108,7 +141,7 @@ impl Records {
     }
 
     /// The records that `frame` adds to the file.
-    fn add(&mut self, frame: &Frame<'_>) -> Result<Vec<Record>, capfile::Error> {
+    fn add(&mut self, notes: &Notes, frame: &Frame<'_>) -> Result<Vec<Record>, capfile::Error> {
         let mut records = Vec::new();
         let known = self
             .interfaces
@@ -117,8 +150,7 @@ impl Records {
         let interface = match known {
             Some(n) => n as u32,
             None => {
-                let link = network(frame.link);
-                let (n, r) = self.new.interface(link, SNAPLEN, frame.interface)?;
+                let (n, r) = self.new.interface(&notes.interface(frame))?;
                 self.interfaces
                     .push((frame.interface.map(String::from), frame.link));
                 records.extend(self.converted(r)?);
@@ -235,7 +267,10 @@ impl SliceWriter {
             }
         }
         if let Some(open) = &mut self.current {
-            let records = open.records.add(frame).map_err(io_error)?;
+            let records = open
+                .records
+                .add(&self.options.notes, frame)
+                .map_err(io_error)?;
             let full = self
                 .options
                 .max_bytes
@@ -250,9 +285,15 @@ impl SliceWriter {
         if self.done() {
             return Ok(false);
         }
-        let open = self.open(frame)?;
-        let records = open.records.add(frame).map_err(io_error)?;
-        open.write(&records)?;
+        let mut open = self.open(frame)?;
+        let written = open
+            .records
+            .add(&self.options.notes, frame)
+            .map_err(io_error)
+            .and_then(|records| open.write(&records));
+        // Kept after an error too, so the next frame goes to the same file.
+        self.current = Some(open);
+        written?;
         self.close_if_full()?;
         Ok(true)
     }
@@ -295,8 +336,9 @@ impl SliceWriter {
         Ok(())
     }
 
-    fn open(&mut self, frame: &Frame<'_>) -> io::Result<&mut OpenSlice> {
-        let (records, head) = Records::new(self.options.format, frame).map_err(io_error)?;
+    fn open(&mut self, frame: &Frame<'_>) -> io::Result<OpenSlice> {
+        let (records, head) =
+            Records::new(self.options.format, &self.options.notes, frame).map_err(io_error)?;
         self.sequence += 1;
         let time: DateTime<Utc> = frame.timestamp.into();
         let name = format!(
@@ -323,7 +365,7 @@ impl SliceWriter {
         for r in &head {
             file.write(r).map_err(io_error)?;
         }
-        Ok(self.current.insert(OpenSlice {
+        Ok(OpenSlice {
             file,
             records,
             part,
@@ -332,7 +374,7 @@ impl SliceWriter {
             bytes: size(&head),
             link: frame.link,
             frames: 0,
-        }))
+        })
     }
 
     /// Close the current slice, hand it to the publisher and trim the ring.
