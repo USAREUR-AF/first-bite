@@ -168,3 +168,25 @@ pub fn pcap(o: Order, nano: bool, snaplen: u32, packets: &[(u32, u32, &[u8], u32
     }
     v
 }
+
+/// Name Resolution Block: records as (type, value), the nrb_record_end
+/// record, then options.
+pub fn nrb(o: Order, records: &[(u16, &[u8])], opts: &[(u16, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (t, v) in records {
+        body.extend(opt(o, *t, v));
+    }
+    body.extend(opt(o, 0, b""));
+    body.extend(options(o, opts));
+    block(o, 4, &body)
+}
+
+/// A record value: the address octets, then each name with its zero octet.
+pub fn name_value(address: &[u8], names: &[&str]) -> Vec<u8> {
+    let mut v = address.to_vec();
+    for n in names {
+        v.extend_from_slice(n.as_bytes());
+        v.push(0);
+    }
+    v
+}
