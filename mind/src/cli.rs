@@ -288,6 +288,10 @@ pub enum CapAction {
     /// the first offset zero, are reported and left out, and the exit status
     /// is then 1.
     Import(CapImportOpt),
+    /// List the files of a ring capture in order, with the time each covers:
+    /// the slices of --pcap-dir, or the files dumpcap writes to a ring. Every
+    /// file is read to its end.
+    Files(CapFilesOpt),
 }
 
 #[derive(Args, Debug)]
@@ -639,6 +643,30 @@ pub enum CompressKind {
     Gzip,
     Zstd,
     Lz4,
+}
+
+#[derive(Args, Debug)]
+pub struct CapFilesOpt {
+    /// The directory, or one file of the set to list.
+    #[arg(value_name = "PATH")]
+    pub path: PathBuf,
+
+    /// List only files with packets at or after this time, for example
+    /// 2026-03-04T12:00:00Z.
+    #[arg(long, value_name = "TIME", value_parser = crate::cap::time::parse_time)]
+    pub from: Option<std::time::Duration>,
+
+    /// List only files with packets before this time.
+    #[arg(long, value_name = "TIME", value_parser = crate::cap::time::parse_time)]
+    pub to: Option<std::time::Duration>,
+
+    /// Print only the paths, one a line.
+    #[arg(long, conflicts_with = "json")]
+    pub paths: bool,
+
+    /// Print the sets as one JSON array.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]

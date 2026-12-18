@@ -7,6 +7,7 @@
 //! mergecap and reordercap manual pages, and `mind cap import` text2pcap's.
 
 mod edit;
+mod files;
 pub mod headers;
 mod hexdump;
 mod import;
@@ -32,6 +33,7 @@ pub fn run(opt: &CapOpt) -> ExitCode {
     match &opt.action {
         CapAction::Info(info) => run_info(info),
         CapAction::Edit(opt) => done("edit", edit::run(opt)),
+        CapAction::Files(opt) => done("files", files::run(opt)),
         CapAction::Import(opt) => done("import", import::run(opt)),
         CapAction::Merge(opt) => done("merge", merge::run_merge(opt)),
         CapAction::Reorder(opt) => done("reorder", merge::run_reorder(opt)),

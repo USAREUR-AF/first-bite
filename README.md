@@ -359,6 +359,19 @@ The output of `merge` is one pcapng section, so the files must have one byte
 order, and their own section comments are not copied. `merge` takes each file
 to be in time order. `reorder` holds the file in memory.
 
+`mind cap files` lists the files of a ring capture in order: the slices of
+`--pcap-dir`, or the files dumpcap writes to a ring. Each line has the times of
+the first and last packet, the packets, the bytes and the name.
+
+```bash
+mind cap files /var/lib/tap                              # every set in the directory
+mind cap files /var/lib/tap --from 2026-03-04T12:00:00Z --to 2026-03-04T12:10:00Z
+mind cap merge -w ten-minutes.pcapng $(mind cap files /var/lib/tap --paths \
+    --from 2026-03-04T12:00:00Z --to 2026-03-04T12:10:00Z)
+```
+
+`--json` prints the same facts as JSON.
+
 `mind cap import` writes a capture file from a hex dump, as the text2pcap
 manual page describes it. Each line is an offset and bytes, and offset zero
 starts a packet.
