@@ -186,6 +186,89 @@ fn days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
+/// Names from the tcpdump.org LINKTYPE registry, for the values a sensor
+/// capture is likely to hold; others are shown as their number.
+pub fn link_type_name(value: u32) -> Option<&'static str> {
+    const USER: [&str; 16] = [
+        "USER0", "USER1", "USER2", "USER3", "USER4", "USER5", "USER6", "USER7", "USER8", "USER9",
+        "USER10", "USER11", "USER12", "USER13", "USER14", "USER15",
+    ];
+    Some(match value {
+        0 => "NULL",
+        1 => "ETHERNET",
+        9 => "PPP",
+        101 => "RAW",
+        105 => "IEEE802_11",
+        108 => "LOOP",
+        113 => "LINUX_SLL",
+        127 => "IEEE802_11_RADIOTAP",
+        147..=162 => USER[(value - 147) as usize],
+        228 => "IPV4",
+        229 => "IPV6",
+        276 => "LINUX_SLL2",
+        _ => return None,
+    })
+}
+
+/// A LINKTYPE number, or a name from the table above, in any case.
+pub fn parse_link_type(text: &str) -> Result<u32, String> {
+    if let Ok(n) = text.parse::<u32>() {
+        return Ok(n);
+    }
+    let upper = text.to_ascii_uppercase();
+    (0..=276)
+        .find(|&v| link_type_name(v) == Some(upper.as_str()))
+        .ok_or_else(|| format!("{text:?} is not a LINKTYPE number or one of the names this build knows, such as ETHERNET or RAW"))
+}
+
+/// What one --chop removes: from the start (`from_end` false), `len` bytes
+/// starting `offset` bytes in; or from the end, `len` bytes ending `offset`
+/// bytes before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chop {
+    pub from_end: bool,
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// `[OFFSET:]LEN`: a positive LEN with an offset of 0 or more chops at the
+/// start; a negative LEN with an offset of 0 or less, at the end.
+pub fn parse_chop(text: &str) -> Result<Chop, String> {
+    let bad = || {
+        format!("{text:?} is not [OFFSET:]LEN such as 14, -4, 2:3 or -1:-2, with OFFSET and LEN of one sign")
+    };
+    let (offset, len) = match text.split_once(':') {
+        Some((o, l)) => (
+            o.parse::<i64>().map_err(|_| bad())?,
+            l.parse::<i64>().map_err(|_| bad())?,
+        ),
+        None => (0, text.parse::<i64>().map_err(|_| bad())?),
+    };
+    let from_end = len < 0;
+    if (from_end && offset > 0) || (!from_end && offset < 0) {
+        return Err(bad());
+    }
+    Ok(Chop {
+        from_end,
+        offset: offset.unsigned_abs() as usize,
+        len: len.unsigned_abs() as usize,
+    })
+}
+
+/// `N:TIME`, a packet number counted from 1 and a time as for --from.
+pub fn parse_set_time(text: &str) -> Result<(u64, Duration), String> {
+    let bad = || {
+        format!(
+            "{text:?} is not a packet number, a colon and a time, such as 4:2026-03-04T12:00:00Z"
+        )
+    };
+    let (n, time) = text.split_once(':').ok_or_else(bad)?;
+    match n.parse::<u64>() {
+        Ok(n) if n > 0 => Ok((n, parse_time(time)?)),
+        _ => Err(bad()),
+    }
+}
+
 /// A time since 1970-01-01 UTC as RFC 3339 with nanoseconds.
 pub fn utc(t: Duration) -> String {
     let (y, m, d, hh, mm, ss) = parts(t);
@@ -308,6 +391,54 @@ mod tests {
             let e = parse_time(text).expect_err(text);
             assert!(e.contains(why), "{text}: {e}");
         }
+    }
+
+    #[test]
+    fn chops_set_times_and_link_types_are_read() {
+        assert_eq!(
+            parse_chop("4"),
+            Ok(Chop {
+                from_end: false,
+                offset: 0,
+                len: 4
+            })
+        );
+        assert_eq!(
+            parse_chop("-4"),
+            Ok(Chop {
+                from_end: true,
+                offset: 0,
+                len: 4
+            })
+        );
+        assert_eq!(
+            parse_chop("2:3"),
+            Ok(Chop {
+                from_end: false,
+                offset: 2,
+                len: 3
+            })
+        );
+        assert_eq!(
+            parse_chop("-1:-2"),
+            Ok(Chop {
+                from_end: true,
+                offset: 1,
+                len: 2
+            })
+        );
+        assert!(
+            parse_chop("-1:2").is_err() && parse_chop("1:-2").is_err() && parse_chop("x").is_err()
+        );
+        assert_eq!(
+            parse_set_time("2:2026-03-04T12:00:00Z"),
+            Ok((2, Duration::from_secs(1_772_625_600)))
+        );
+        assert!(parse_set_time("0:1").is_err() && parse_set_time("2:noon").is_err());
+        assert_eq!(parse_link_type("228"), Ok(228));
+        assert_eq!(parse_link_type("linux_sll2"), Ok(276));
+        assert_eq!(parse_link_type("user3"), Ok(150));
+        assert!(parse_link_type("NOSUCH").is_err());
     }
 
     #[test]

@@ -82,8 +82,8 @@ fn a_pcap_packet_is_cut_and_retimed_in_its_file_resolution() {
         let (t, _) = track(&records);
         let edit = PacketEdit {
             snaplen: Some(2),
-            adjust_original: false,
             time: Some(Duration::new(3, 123_456_789)),
+            ..PacketEdit::default()
         };
         let out = t.rewrite(&records[1], &edit).expect("rewrites");
         let frac = if nano { 123_456_789 } else { 123_456 };
@@ -104,6 +104,7 @@ fn a_pcap_packet_is_cut_and_retimed_in_its_file_resolution() {
                     snaplen: Some(2),
                     adjust_original: true,
                     time: None,
+                    ..PacketEdit::default()
                 },
             )
             .expect("rewrites");
@@ -123,8 +124,8 @@ fn an_enhanced_packet_is_cut_and_retimed_and_keeps_its_options() {
         let (t, _) = track(&records);
         let edit = PacketEdit {
             snaplen: Some(4),
-            adjust_original: false,
             time: Some(Duration::new(150, 9)),
+            ..PacketEdit::default()
         };
         let out = t.rewrite(&records[2], &edit).expect("rewrites");
         // 50 s and 9 ns after the interface's offset of 100 s, in nanoseconds.
@@ -170,6 +171,7 @@ fn a_snaplen_above_what_was_captured_changes_nothing() {
                 snaplen: Some(1500),
                 adjust_original: true,
                 time: None,
+                ..PacketEdit::default()
             },
         )
         .expect("rewrites");
@@ -184,6 +186,7 @@ fn a_time_the_file_cannot_hold_is_refused() {
         snaplen: None,
         adjust_original: false,
         time: Some(Duration::from_secs(1 << 32)),
+        ..PacketEdit::default()
     };
     assert!(matches!(
         t.rewrite(&p[1], &past_2106),
@@ -200,6 +203,7 @@ fn a_time_the_file_cannot_hold_is_refused() {
         snaplen: None,
         adjust_original: false,
         time: Some(Duration::from_secs(99)),
+        ..PacketEdit::default()
     };
     assert!(matches!(
         t.rewrite(&n[2], &before_offset),
@@ -222,6 +226,7 @@ fn a_simple_packet_block_cannot_be_rewritten() {
         snaplen: Some(2),
         adjust_original: false,
         time: None,
+        ..PacketEdit::default()
     };
     assert!(matches!(
         t.rewrite(&records[2], &cut),
@@ -251,4 +256,112 @@ fn the_headers_are_those_of_the_current_section() {
     let (t, _) = track(&p);
     assert_eq!(t.headers().len(), 1);
     assert_eq!(t.headers()[0].bytes(), p[0].bytes());
+}
+
+/// Chop from the start, chop from the end, snaplen, adjust the original
+/// length; then the data and original length expected.
+type Case<'a> = (
+    Option<(usize, usize)>,
+    Option<(usize, usize)>,
+    Option<usize>,
+    bool,
+    &'a [u8],
+    u32,
+);
+
+#[test]
+fn bytes_are_chopped_from_the_start_and_the_end_before_the_snaplen() {
+    let file = pcap(Order::Little, false, 65535, &[(1, 0, b"0123456789", 10)]);
+    let records = read_all(&file);
+    let (t, _) = track(&records);
+    let cases: [Case; 6] = [
+        // Two bytes from the start; two from 3 on; one from the end; two
+        // ending one byte before the end; both; then a snaplen of 3.
+        (Some((0, 2)), None, None, false, b"23456789", 10),
+        (Some((3, 2)), None, None, true, b"01256789", 8),
+        (None, Some((0, 1)), None, true, b"012345678", 9),
+        (None, Some((1, 2)), None, false, b"01234569", 10),
+        (Some((0, 1)), Some((0, 1)), None, true, b"12345678", 8),
+        (Some((0, 1)), Some((0, 1)), Some(3), true, b"123", 3),
+    ];
+    for (start, end, snaplen, adjust, data, original) in cases {
+        let edit = PacketEdit {
+            chop_start: start,
+            chop_end: end,
+            snaplen,
+            adjust_original: adjust,
+            time: None,
+        };
+        let out = t.rewrite(&records[1], &edit).expect("rewrites");
+        match out.view() {
+            View::PcapPacket(p) => assert_eq!(
+                (&p.data[..], p.orig_len),
+                (data, original),
+                "{start:?} {end:?}"
+            ),
+            other => panic!("expected a packet, got {other:?}"),
+        }
+    }
+    // A chop past the end of the packet removes what there is.
+    let all = PacketEdit {
+        chop_start: Some((8, 100)),
+        ..PacketEdit::default()
+    };
+    match t.rewrite(&records[1], &all).expect("rewrites").view() {
+        View::PcapPacket(p) => assert_eq!(&p.data[..], b"01234567"),
+        other => panic!("expected a packet, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_enhanced_packet_is_chopped_and_keeps_its_options() {
+    let o = Order::Big;
+    let opts = [(1, &b"c"[..]), END_OF_OPTIONS];
+    let file = nano_section(o, 0, &[epb(o, 0, 5, b"abcdefgh", 8, &opts)]);
+    let records = read_all(&file);
+    let (t, _) = track(&records);
+    let edit = PacketEdit {
+        chop_start: Some((0, 3)),
+        adjust_original: true,
+        ..PacketEdit::default()
+    };
+    let out = t.rewrite(&records[2], &edit).expect("rewrites");
+    assert_eq!(out.bytes(), &epb(o, 0, 5, b"defgh", 5, &opts)[..]);
+}
+
+#[test]
+fn the_link_type_of_a_pcap_header_or_an_interface_is_replaced() {
+    let p = read_all(&pcap(Order::Big, true, 65535, &[(1, 0, b"a", 1)]));
+    let h = p[0].with_link_type(101).expect("a pcap header takes one");
+    assert_eq!(
+        h.bytes(),
+        &pcap(Order::Big, true, 65535, &[])[..20]
+            .iter()
+            .copied()
+            .chain(101u32.to_be_bytes())
+            .collect::<Vec<_>>()[..]
+    );
+    match h.view() {
+        View::PcapHeader(v) => assert_eq!(u32::from(v.datalink), 101),
+        other => panic!("expected the header, got {other:?}"),
+    }
+
+    let o = Order::Little;
+    let file = nano_section(o, 0, &[]);
+    let n = read_all(&file);
+    let i = n[1].with_link_type(228).expect("an interface takes one");
+    assert_eq!(&i.bytes()[8..10], &228u16.to_le_bytes());
+    assert_eq!(&i.bytes()[10..], &n[1].bytes()[10..]);
+    match i.view() {
+        View::Block(Block::InterfaceDescription(v)) => assert_eq!(u32::from(v.linktype), 228),
+        other => panic!("expected an interface, got {other:?}"),
+    }
+    assert!(
+        matches!(n[1].with_link_type(70_000), Err(Error::Unencodable(_))),
+        "16 bits in pcapng"
+    );
+    assert!(
+        matches!(n[0].with_link_type(1), Err(Error::Unencodable(_))),
+        "a section header has none"
+    );
 }

@@ -337,3 +337,171 @@ fn the_output_is_compressed_on_request() {
         assert_eq!(i["packets"], 5);
     }
 }
+
+/// An enhanced packet at START plus `micros`, holding `data`.
+fn epb_at(micros: u64, data: &[u8]) -> Vec<u8> {
+    let ts = START * 1_000_000 + micros;
+    let mut body = Vec::new();
+    le32(&mut body, 0);
+    le32(&mut body, (ts >> 32) as u32);
+    le32(&mut body, ts as u32);
+    le32(&mut body, data.len() as u32);
+    le32(&mut body, data.len() as u32);
+    body.extend_from_slice(data);
+    body.resize(body.len().div_ceil(4) * 4, 0);
+    block(6, &body)
+}
+
+fn file_of(packets: &[Vec<u8>]) -> Vec<u8> {
+    let mut file = shb();
+    file.extend(idb());
+    for p in packets {
+        file.extend_from_slice(p);
+    }
+    file
+}
+
+#[test]
+fn duplicates_within_the_window_of_packets_are_dropped() {
+    let d = Dir::new("dedup");
+    // Fills 1 2 1 3 4 5 6 1, one second apart.
+    let fills = [1u8, 2, 1, 3, 4, 5, 6, 1];
+    let packets: Vec<Vec<u8>> = fills
+        .iter()
+        .enumerate()
+        .map(|(i, f)| epb_at(i as u64 * 1_000_000, &[*f; 40]))
+        .collect();
+    let input = d.file("in.pcapng", &file_of(&packets));
+    let out = d.path("out.pcapng");
+    // The third packet repeats the first, within the four before it; the
+    // last repeats it too, but four others came between.
+    edit(&[&input, &out, "--dedup"]);
+    assert_eq!(packets_of(&out), 7);
+    let mut expected = shb();
+    expected.extend(idb());
+    for (i, p) in packets.iter().enumerate() {
+        if i != 2 {
+            expected.extend_from_slice(p);
+        }
+    }
+    assert_eq!(fs::read(&out).unwrap(), expected);
+    // A window of 2 compares with the one packet before only.
+    edit(&[&input, &out, "--dedup-window", "2"]);
+    assert_eq!(packets_of(&out), 8);
+}
+
+#[test]
+fn duplicates_within_a_time_window_are_dropped() {
+    let d = Dir::new("dedupw");
+    let packets = vec![
+        epb_at(0, b"same"),
+        epb_at(1_000_000, b"else"),
+        epb_at(1_400_000, b"same"),
+        epb_at(3_000_000, b"same"),
+    ];
+    let input = d.file("in.pcapng", &file_of(&packets));
+    let out = d.path("out.pcapng");
+    // The third is 1.4 s after the first: within 1.5 s, dropped. The fourth
+    // is 1.6 s after the third, which was dropped, and 3 s after the first.
+    edit(&[&input, &out, "--dedup-seconds", "1.5"]);
+    assert_eq!(packets_of(&out), 3);
+}
+
+#[test]
+fn leading_bytes_can_be_left_out_of_the_comparison() {
+    let d = Dir::new("dedupi");
+    let packets = vec![epb_at(0, b"AAxyz"), epb_at(1, b"BBxyz"), epb_at(2, b"Bz")];
+    let input = d.file("in.pcapng", &file_of(&packets));
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--dedup", "--dedup-ignore", "2"]);
+    assert_eq!(
+        packets_of(&out),
+        2,
+        "the second differs only in its first 2 bytes"
+    );
+}
+
+#[test]
+fn bytes_are_chopped_from_the_start_and_the_end() {
+    let d = Dir::new("chop");
+    let input = d.file("in.pcapng", &file_of(&[epb_at(0, b"0123456789")]));
+    let out = d.path("out.pcapng");
+    for (args, captured, original) in [
+        (vec!["--chop", "4"], 6, 10),
+        (vec!["--chop", "-4"], 6, 10),
+        (
+            vec!["--chop", "2:3", "--chop", "-1", "--adjust-original"],
+            6,
+            6,
+        ),
+        (vec!["--chop", "-1:-2", "--snaplen", "5"], 5, 10),
+    ] {
+        let mut all = vec![input.as_str(), out.as_str()];
+        all.extend(args.iter().copied());
+        edit(&all);
+        let i = info(&out);
+        assert_eq!(
+            (i["captured_bytes"].as_u64(), i["data_bytes"].as_u64()),
+            (Some(captured), Some(original)),
+            "{args:?}"
+        );
+    }
+    let (code, _, err) = mind(&["cap", "edit", &input, &out, "--chop", "1", "--chop", "2"]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("one --chop from the start"), "{err}");
+}
+
+#[test]
+fn times_are_put_in_order_by_the_strict_adjustment() {
+    let d = Dir::new("strict");
+    let packets = vec![
+        epb_at(0, b"a"),
+        epb_at(2_000_000, b"b"),
+        epb_at(1_000_000, b"c"),
+        epb_at(3_000_000, b"d"),
+    ];
+    let input = d.file("in.pcapng", &file_of(&packets));
+    let out = d.path("out.pcapng");
+    assert_eq!(info(&input)["in_time_order"], false);
+    // 0 moves only the packet that is early, to the time before it.
+    edit(&[&input, &out, "--strict-order", "0"]);
+    let i = info(&out);
+    assert_eq!(
+        (i["in_time_order"].as_bool(), i["latest"].as_str()),
+        (Some(true), Some("2026-03-04T12:00:03.000000000Z"))
+    );
+    // A negative value spaces every packet that far after the one before.
+    edit(&[&input, &out, "--strict-order", "-0.5"]);
+    assert_eq!(info(&out)["latest"], "2026-03-04T12:00:01.500000000Z");
+}
+
+#[test]
+fn one_packets_time_is_set() {
+    let d = Dir::new("settime");
+    let input = d.file("in.pcapng", &five().0);
+    let out = d.path("out.pcapng");
+    edit(&[&input, &out, "--set-time", "2:2026-03-04T13:00:00Z"]);
+    let i = info(&out);
+    assert_eq!(
+        (i["latest"].as_str(), i["in_time_order"].as_bool()),
+        (Some("2026-03-04T13:00:00.000000000Z"), Some(false))
+    );
+}
+
+#[test]
+fn the_link_type_is_replaced_by_number_or_name() {
+    let d = Dir::new("linktype");
+    let input = d.file("in.pcapng", &five().0);
+    let out = d.path("out.pcapng");
+    for value in ["101", "RAW", "raw"] {
+        edit(&[&input, &out, "--link-type", value]);
+        assert_eq!(
+            info(&out)["link_types"],
+            serde_json::json!([{"value": 101, "name": "RAW"}]),
+            "{value}"
+        );
+    }
+    let (code, _, err) = mind(&["cap", "edit", &input, &out, "--link-type", "NOSUCH"]);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("LINKTYPE"), "{err}");
+}
