@@ -22,6 +22,9 @@ pub struct Frame<'a> {
     pub timestamp: SystemTime,
     pub link: LinkType,
     pub data: &'a [u8],
+    /// The frame's length on the link. `data` is shorter when the capture
+    /// cut the frame.
+    pub original_len: u32,
     /// The network interface the frame was captured on; `None` for a frame
     /// read from a file or from the mock socket.
     pub interface: Option<&'a str>,
@@ -90,6 +93,10 @@ pub struct CaptureOptions {
     pub filter: Option<String>,
     /// Kernel capture buffer per interface, in bytes.
     pub buffer_bytes: u32,
+    /// Bytes kept of each frame; `None` is libpcap's 65,535.
+    pub snaplen: Option<u32>,
+    /// The link type to capture with; `None` is the interface's own.
+    pub link_type: Option<pcap::Linktype>,
 }
 
 impl Default for CaptureOptions {
@@ -98,6 +105,8 @@ impl Default for CaptureOptions {
             promiscuous: true,
             filter: None,
             buffer_bytes: 32 * 1024 * 1024,
+            snaplen: None,
+            link_type: None,
         }
     }
 }
@@ -105,7 +114,7 @@ impl Default for CaptureOptions {
 /// How long a live source waits for a frame before returning `Ok(None)`.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-fn link_type(datalink: pcap::Linktype) -> Result<LinkType, SourceError> {
+pub(crate) fn link_type(datalink: pcap::Linktype) -> Result<LinkType, SourceError> {
     match datalink {
         pcap::Linktype::ETHERNET => Ok(LinkType::Ethernet),
         pcap::Linktype::RAW | pcap::Linktype::IPV4 | pcap::Linktype::IPV6 => Ok(LinkType::RawIp),
@@ -116,10 +125,24 @@ fn link_type(datalink: pcap::Linktype) -> Result<LinkType, SourceError> {
     }
 }
 
-fn timestamp(header: &pcap::PacketHeader) -> SystemTime {
+/// What libpcap is asked to count in the fraction of a live frame's time.
+/// Only Linux is asked for nanoseconds: the pcap crate does not say when a
+/// system refuses them, and the times would then be wrong.
+const LIVE_PRECISION: pcap::Precision = if cfg!(target_os = "linux") {
+    pcap::Precision::Nano
+} else {
+    pcap::Precision::Micro
+};
+
+/// The frame's time; `precision` is what its fraction counts.
+fn timestamp(header: &pcap::PacketHeader, precision: pcap::Precision) -> SystemTime {
     let seconds = u64::try_from(header.ts.tv_sec).unwrap_or(0);
-    let micros = u32::try_from(header.ts.tv_usec).unwrap_or(0).min(999_999);
-    UNIX_EPOCH + Duration::new(seconds, micros * 1_000)
+    let fraction = u32::try_from(header.ts.tv_usec).unwrap_or(0);
+    let nanos = match precision {
+        pcap::Precision::Micro => fraction.min(999_999) * 1_000,
+        pcap::Precision::Nano => fraction.min(999_999_999),
+    };
+    UNIX_EPOCH + Duration::new(seconds, nanos)
 }
 
 /// How long an idle live capture waits before reading again. The capture is
@@ -138,12 +161,20 @@ pub struct LiveCapture {
 impl LiveCapture {
     /// Open `device`.
     pub fn open(device: &str, options: &CaptureOptions) -> Result<Self, SourceError> {
-        let mut capture = pcap::Capture::from_device(device)?
+        let mut inactive = pcap::Capture::from_device(device)?
             .promisc(options.promiscuous)
             .immediate_mode(true)
             .buffer_size(i32::try_from(options.buffer_bytes).unwrap_or(i32::MAX))
             .timeout(POLL_INTERVAL.as_millis() as i32)
-            .open()?;
+            .precision(LIVE_PRECISION);
+        if let Some(snaplen) = options.snaplen {
+            inactive = inactive.snaplen(i32::try_from(snaplen).unwrap_or(i32::MAX));
+        }
+        let mut capture = inactive.open()?;
+        // Before the filter, which is compiled for the link type.
+        if let Some(link) = options.link_type {
+            capture.set_datalink(link)?;
+        }
         if let Some(filter) = &options.filter {
             capture.filter(filter, true)?;
         }
@@ -178,9 +209,10 @@ impl FrameSource for LiveCapture {
     fn next_frame(&mut self) -> Result<Option<Frame<'_>>, SourceError> {
         match self.capture.next_packet() {
             Ok(packet) => Ok(Some(Frame {
-                timestamp: timestamp(packet.header),
+                timestamp: timestamp(packet.header, LIVE_PRECISION),
                 link: self.link,
                 data: packet.data,
+                original_len: packet.header.len,
                 interface: Some(&self.device),
             })),
             Err(pcap::Error::TimeoutExpired) => {
@@ -257,6 +289,7 @@ struct QueuedFrame {
     timestamp: SystemTime,
     link: LinkType,
     data: Vec<u8>,
+    original_len: u32,
     /// Index into the devices the capture was opened on.
     device: usize,
 }
@@ -329,6 +362,7 @@ fn capture_thread(
                 timestamp: frame.timestamp,
                 link: frame.link,
                 data: frame.data.to_vec(),
+                original_len: frame.original_len,
                 device,
             }),
             Ok(None) => None,
@@ -377,6 +411,7 @@ impl FrameSource for MultiCapture {
                     timestamp: frame.timestamp,
                     link: frame.link,
                     data: &frame.data,
+                    original_len: frame.original_len,
                     interface: self.devices.get(frame.device).map(String::as_str),
                 }))
             }
@@ -418,7 +453,8 @@ pub struct FileCapture {
 
 impl FileCapture {
     pub fn open(path: &Path, filter: Option<&str>) -> Result<Self, SourceError> {
-        let mut capture = pcap::Capture::from_file(path)?;
+        // Microsecond files are scaled.
+        let mut capture = pcap::Capture::from_file_with_precision(path, pcap::Precision::Nano)?;
         if let Some(filter) = filter {
             capture.filter(filter, true)?;
         }
@@ -436,9 +472,10 @@ impl FrameSource for FileCapture {
     fn next_frame(&mut self) -> Result<Option<Frame<'_>>, SourceError> {
         match self.capture.next_packet() {
             Ok(packet) => Ok(Some(Frame {
-                timestamp: timestamp(packet.header),
+                timestamp: timestamp(packet.header, pcap::Precision::Nano),
                 link: self.link,
                 data: packet.data,
+                original_len: packet.header.len,
                 interface: None,
             })),
             Err(pcap::Error::NoMorePackets) => {
@@ -485,6 +522,7 @@ impl FrameSource for UdpFrames {
                 timestamp: SystemTime::now(),
                 link: LinkType::Ethernet,
                 data: &self.buffer[..length],
+                original_len: length as u32,
                 interface: None,
             })),
             Err(e)

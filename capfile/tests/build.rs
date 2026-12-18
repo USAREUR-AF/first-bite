@@ -72,6 +72,12 @@ fn what_the_fields_cannot_hold_is_refused() {
         ..Default::default()
     };
     assert!(new.packet(&elsewhere).is_err());
+    let shorter = NewPacket {
+        data: b"abcd",
+        original_len: Some(3),
+        ..Default::default()
+    };
+    assert!(new.packet(&shorter).is_err());
 }
 
 #[test]
@@ -102,4 +108,16 @@ fn a_section_holds_packets_of_several_interfaces() {
     ]
     .concat();
     assert_eq!(w.into_inner(), expected);
+}
+
+#[test]
+fn a_cut_packet_keeps_its_original_length() {
+    let (mut new, _) = NewCapture::new(1, 4, None).expect("builds");
+    let packet = NewPacket {
+        data: b"abcd",
+        original_len: Some(1500),
+        ..Default::default()
+    };
+    let record = new.packet(&packet).expect("builds");
+    assert_eq!(record.bytes(), epb(O, 0, 0, b"abcd", 1500, &[]));
 }

@@ -120,6 +120,7 @@ impl Records {
         let packet = self.new.packet(&NewPacket {
             time: time.unwrap_or_default(),
             data: frame.data,
+            original_len: Some(frame.original_len),
             interface,
             ..Default::default()
         })?;

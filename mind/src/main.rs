@@ -40,6 +40,9 @@ fn main() -> ExitCode {
     if let Some(Command::Cap(cap)) = &opt.command {
         return mind::cap::run(cap);
     }
+    if let Some(code) = mind::inspect::run(&opt) {
+        return code;
+    }
     // The env file may set values the logger reads, so it is loaded first and
     // its outcome reported once the logger exists.
     let env_file = opt.env_file.as_deref().map(load_environment_file);
@@ -332,6 +335,8 @@ fn open_source(opt: &Opt) -> Result<Box<dyn FrameSource>, Error> {
         promiscuous: !opt.no_promiscuous,
         filter: opt.filter.clone(),
         buffer_bytes: opt.buffer_mb.saturating_mul(1024 * 1024),
+        snaplen: opt.snaplen,
+        link_type: opt.link_type,
     };
     match opt.device_name.as_slice() {
         [] => Err(Error::NoSource),

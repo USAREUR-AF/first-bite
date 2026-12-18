@@ -52,6 +52,36 @@ pub struct Opt {
     #[arg(long)]
     pub no_promiscuous: bool,
 
+    /// Keep only the first bytes of each frame, for example 128 for the
+    /// headers. A packet that is cut is not decoded. Without this it is
+    /// 65535.
+    #[arg(short, long, value_name = "BYTES", value_parser = clap::value_parser!(u32).range(1..=262_144), conflicts_with_all = ["pcap_file", "mock"])]
+    pub snaplen: Option<u32>,
+
+    /// Capture with this link type, one that --list-link-types gives, such as
+    /// EN10MB.
+    #[arg(short = 'y', long, value_name = "TYPE", value_parser = parse_datalink, conflicts_with_all = ["pcap_file", "mock"])]
+    pub link_type: Option<pcap::Linktype>,
+
+    /// List the interfaces and exit.
+    #[arg(short = 'D', long)]
+    pub list_interfaces: bool,
+
+    /// List the link types the named interfaces can capture with, and exit.
+    #[arg(
+        short = 'L',
+        long,
+        requires = "device_name",
+        conflicts_with = "list_interfaces"
+    )]
+    pub list_link_types: bool,
+
+    /// Print the program --filter compiles to, and exit. It is compiled for
+    /// the link type of --pcap-file, of --link-type or of the interface
+    /// named, or else for Ethernet.
+    #[arg(short = 'd', long, requires = "filter", conflicts_with_all = ["list_interfaces", "list_link_types"])]
+    pub print_filter: bool,
+
     /// Kernel capture buffer per interface, in MiB. Raise it if the log
     /// reports frames dropped by the kernel.
     #[arg(long, value_name = "MIB", default_value_t = 32)]
@@ -142,6 +172,12 @@ pub struct Opt {
     /// delivered by then is counted as abandoned and the exit status is 3.
     #[arg(long, value_name = "SECONDS", default_value_t = 30)]
     pub drain_seconds: u64,
+}
+
+/// A link type by its libpcap name, with or without DLT_.
+fn parse_datalink(name: &str) -> Result<pcap::Linktype, String> {
+    pcap::Linktype::from_name(name)
+        .map_err(|_| format!("{name:?} is not a link type libpcap knows, such as EN10MB or RAW"))
 }
 
 /// What `mind` does instead of capturing.

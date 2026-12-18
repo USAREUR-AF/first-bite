@@ -59,6 +59,7 @@ fn one_record_per_concatenated_message_and_padding_is_dropped() {
         timestamp: UNIX_EPOCH,
         link: LinkType::Ethernet,
         data: &data,
+        original_len: data.len() as u32,
         interface: None,
     };
 
@@ -89,6 +90,7 @@ fn single_framing_keeps_one_record_per_packet() {
         timestamp: UNIX_EPOCH,
         link: LinkType::Ethernet,
         data: &data,
+        original_len: data.len() as u32,
         interface: None,
     };
     let records = pipeline.process_all(&frame).unwrap();

@@ -102,7 +102,7 @@ protocol headers if asked; the code is
 
 | Source | Selected by | Reads |
 |---|---|---|
-| `LiveCapture` | `<interface>` | libpcap on a network interface, promiscuous unless `--no-promiscuous`, optional `--filter` |
+| `LiveCapture` | `<interface>` | libpcap on a network interface, promiscuous unless `--no-promiscuous`, optional `--filter`, `--snaplen` and `--link-type`; times in nanoseconds on Linux |
 | `FileCapture` | `--pcap-file <file>` | a pcap or pcapng file, then exits |
 | `UdpFrames` | `--mock` | one Ethernet frame per datagram on `--mock-address` |
 
@@ -110,6 +110,7 @@ protocol headers if asked; the code is
 
 | File | What |
 |---|---|
+| [`src/inspect.rs`](src/inspect.rs) | `--list-interfaces`, `--list-link-types` and `--print-filter` |
 | [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
 | [`src/cap/edit.rs`](src/cap/edit.rs) | `mind cap edit`: copying a capture file with changes |
 | [`src/cap/merge.rs`](src/cap/merge.rs) | `mind cap merge` and `mind cap reorder` |

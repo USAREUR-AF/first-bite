@@ -96,6 +96,7 @@ fn run(path: &str) -> Result<(), String> {
                         timestamp: UNIX_EPOCH + Duration::new(1_700_000_000, 250_000_000),
                         link: LinkType::Ethernet,
                         data,
+                        original_len: data.len() as u32,
                         interface: None,
                     })
                     .map_err(|e| format!("{name}: {e}"))
