@@ -45,7 +45,9 @@ rotating pcap files: `<prefix>-<UTC time>-<n>.pcap`, one per
 newest `--pcap-keep` (default 60) kept. A slice being written ends in `.part`.
 `--pcap-format pcapng` writes pcapng, which names the interface of each frame
 and keeps times in nanoseconds; `--pcap-compress gzip|zstd|lz4` compresses the
-slices. [`capfile`](../capfile) writes them. `--pcap-slice-aligned` cuts at
+slices. [`capfile`](../capfile) writes them. A pcapng slice also holds the
+`--filter` expression, the texts of `--pcap-comment`, and the description that
+`--pcap-describe eth0="north link"` gives an interface. `--pcap-slice-aligned` cuts at
 multiples of the seconds on the UTC clock, so 3600 gives one file per hour;
 `--stop-slices <n>` ends the run with the n-th slice.
 `--pcap-publish <url> --pcap-key <key>` sends each finished slice with an HTTP
@@ -106,7 +108,7 @@ protocol headers if asked; the code is
 | Source | Selected by | Reads |
 |---|---|---|
 | `LiveCapture` | `<interface>` | libpcap on a network interface, promiscuous unless `--no-promiscuous`, optional `--filter`, `--snaplen` and `--link-type`; times in nanoseconds on Linux |
-| `FileCapture` | `--pcap-file <file>` | a pcap or pcapng file, then exits |
+| `FileCapture` | `--pcap-file <file>` | a pcap or pcapng file, or with `-` standard input, then exits |
 | `UdpFrames` | `--mock` | one Ethernet frame per datagram on `--mock-address` |
 
 ## Code

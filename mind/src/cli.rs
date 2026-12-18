@@ -15,7 +15,8 @@ pub struct Opt {
     /// direction of the link on its own port.
     pub device_name: Vec<String>,
 
-    /// Read frames from a pcap or pcapng file instead of an interface, then exit.
+    /// Read frames from a pcap or pcapng file instead of an interface, then
+    /// exit. - is standard input.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["device_name", "mock"])]
     pub pcap_file: Option<PathBuf>,
 
@@ -155,6 +156,16 @@ pub struct Opt {
     #[arg(long, value_name = "FORMAT", value_enum, default_value_t = CaptureFormat::Pcap, requires = "pcap_dir")]
     pub pcap_format: CaptureFormat,
 
+    /// Put this comment in each slice. May be given more than once. Needs
+    /// --pcap-format pcapng.
+    #[arg(long, value_name = "TEXT", requires = "pcap_dir", value_parser = parse_note)]
+    pub pcap_comment: Vec<String>,
+
+    /// Describe an interface in each slice, for example "eth0=north link".
+    /// May be given more than once. Needs --pcap-format pcapng.
+    #[arg(long, value_name = "IFACE=TEXT", requires = "pcap_dir", value_parser = parse_description)]
+    pub pcap_describe: Vec<(String, String)>,
+
     /// Compress the slices, which then also end in .gz, .zst or .lz4. The
     /// thread that reads the frames does the compressing.
     #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None, requires = "pcap_dir")]
@@ -193,6 +204,22 @@ pub struct Opt {
     /// delivered by then is counted as abandoned and the exit status is 3.
     #[arg(long, value_name = "SECONDS", default_value_t = 30)]
     pub drain_seconds: u64,
+}
+
+/// Text for a pcapng option, which holds 65,535 bytes.
+fn parse_note(text: &str) -> Result<String, String> {
+    if text.len() > usize::from(u16::MAX) {
+        return Err(format!("it has {} bytes, more than 65535", text.len()));
+    }
+    Ok(text.to_string())
+}
+
+fn parse_description(text: &str) -> Result<(String, String), String> {
+    let (interface, about) = text
+        .split_once('=')
+        .filter(|(interface, _)| !interface.is_empty())
+        .ok_or_else(|| format!("{text:?} is not an interface, = and a text"))?;
+    Ok((interface.to_string(), parse_note(about)?))
 }
 
 /// A link type by its libpcap name, with or without DLT_.
