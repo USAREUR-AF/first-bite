@@ -262,3 +262,35 @@ fn a_port_passes_to_the_interface_that_is_kept() {
     assert_eq!(name(&dictionary), None);
     assert!(dictionary.interfaces().is_empty());
 }
+
+#[test]
+fn a_packet_between_two_interfaces_stays_with_the_one_it_comes_from() {
+    let metadata = |port: u16| {
+        format!(
+            r#"{{"port": {port}, "message_type": {{"start": 0, "stop": 8, "values": {{"1": "Ping"}}}}}}"#
+        )
+    };
+    let all = Dictionary::from_files([
+        ("ONE/metadata.json", metadata(4001)),
+        ("TWO/metadata.json", metadata(4002)),
+    ])
+    .expect("builds");
+    let owner = |d: &Dictionary, source, destination| {
+        let interface = d.interface_for_ports(source, destination);
+        interface.map(|i| i.name.clone())
+    };
+    let one = Some("ONE".to_string());
+    let two = Some("TWO".to_string());
+    assert_eq!(owner(&all, 4001, 4002), one);
+    assert_eq!(owner(&all, 4002, 4001), two);
+    let mut kept = all.clone();
+    kept.retain(|i| i.name == "TWO");
+    // From ONE, so not TWO's to decode.
+    assert_eq!(owner(&kept, 4001, 4002), None);
+    assert_eq!(owner(&kept, 4002, 4001), two);
+    assert_eq!(owner(&kept, 5000, 4002), two);
+    assert_eq!(owner(&kept, 5000, 4001), None);
+    // Choosing again does not bring the port back.
+    kept.retain(|_| true);
+    assert_eq!(owner(&kept, 4001, 4002), None);
+}

@@ -288,6 +288,8 @@ pub struct Dictionary {
     interfaces: Vec<Interface>,
     by_name: HashMap<String, usize>,
     by_port: HashMap<u16, usize>,
+    /// The ports that only interfaces left out by [`Dictionary::retain`] claim.
+    left_out: HashSet<u16>,
     issues: Vec<Issue>,
     vectors: Vec<VectorFile>,
     vectors_error: Option<(io::ErrorKind, String)>,
@@ -397,12 +399,15 @@ impl Dictionary {
         self.by_name.get(name).map(|&index| &self.interfaces[index])
     }
 
-    /// Keeps only the interfaces `keep` is true for. Packets of the others are
-    /// then like those of an interface the dictionary never had; a port that
-    /// two claimed goes to the one that is left.
+    /// Keeps only the interfaces `keep` is true for. A packet of one that is
+    /// left out belongs to no interface, also when its other port is that of
+    /// one that is kept. A port that two claimed goes to the one that is left.
     pub fn retain(&mut self, keep: impl FnMut(&Interface) -> bool) {
+        self.left_out.extend(self.by_port.keys());
         self.interfaces.retain(keep);
         (self.by_name, self.by_port) = index(&self.interfaces, |_| ());
+        self.left_out
+            .retain(|port| !self.by_port.contains_key(port));
     }
 
     /// The interface carried on a UDP or TCP port.
@@ -415,6 +420,9 @@ impl Dictionary {
     /// The interface a packet belongs to, judged by its ports. The source port
     /// is tried first.
     pub fn interface_for_ports(&self, source: u16, destination: u16) -> Option<&Interface> {
+        if self.left_out.contains(&source) {
+            return None;
+        }
         self.interface_for_port(source)
             .or_else(|| self.interface_for_port(destination))
     }
@@ -572,6 +580,7 @@ fn build(source: Source, root: PathBuf) -> Result<Dictionary, LoadError> {
         interfaces,
         by_name,
         by_port,
+        left_out: HashSet::new(),
         issues,
         vectors,
         vectors_error: source.vectors_error,
