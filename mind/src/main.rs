@@ -264,6 +264,8 @@ fn slices(opt: &Opt) -> Result<(Option<SliceWriter>, Option<SlicePublisher>), Er
             seconds: (opt.pcap_slice_seconds > 0).then_some(opt.pcap_slice_seconds),
             max_bytes: opt.pcap_slice_mb.map(|mb| mb.saturating_mul(1024 * 1024)),
             keep: opt.pcap_keep,
+            format: opt.pcap_format,
+            compress: opt.pcap_compress,
         },
         publisher.as_ref().map(SlicePublisher::sender),
     )

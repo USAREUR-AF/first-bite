@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use capfile::pcap_file::pcap::PcapTsResolution;
-use capfile::{NewCapture, Record, ToPcap};
+use capfile::{NewCapture, NewPacket, Record, ToPcap};
 
 use super::headers::Headers;
 use super::hexdump::{Found, HexDump, HexPacket, Offsets, Rules};
@@ -229,7 +229,13 @@ impl<'a> Output<'a> {
         self.next_time = time + Duration::from_micros(1);
         let record = self
             .new
-            .packet(time, &p.data, p.direction, p.id)
+            .packet(&NewPacket {
+                time,
+                data: &p.data,
+                direction: p.direction,
+                id: p.id,
+                ..Default::default()
+            })
             .map_err(|e| write_error(&self.opt.output, e))?;
         self.write(&record)?;
         Ok(true)

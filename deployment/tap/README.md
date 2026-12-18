@@ -8,6 +8,7 @@ no records. One systemd template unit runs one tap per instance name.
 | Piece | Status |
 |---|---|
 | `--pcap-dir`: rotating slices, cut by time and by size, newest N kept | built; tested with frames built in code |
+| `--pcap-format`, `--pcap-compress`: pcapng and compressed slices | built; tested with frames built in code |
 | `--pcap-publish`: HTTP `PUT` of each finished slice to a Zenoh REST port, retried | built; tested against a local HTTP server |
 | `first-bite-tap@.service`, `tap.env.example`, `install.sh` | built; not yet run on a node |
 | publishing through a native Zenoh session instead of the REST port | designed, not built |
@@ -19,15 +20,33 @@ no records. One systemd template unit runs one tap per instance name.
 | frames that match `TAP_FILTER` on `TAP_INTERFACE` | `/var/lib/first-bite-tap/<name>/<name>-<UTC time>-<n>.pcap`, one file per `TAP_SLICE_SECONDS` |
 | the slice being written | the same name with `.part` appended; renamed when it is closed |
 | older slices | deleted once more than `TAP_KEEP` are on disk |
-| each finished slice, with `--pcap-publish <url> --pcap-key <key>` | `PUT <url>/<key>`, content type `application/vnd.tcpdump.pcap`: on a Zenoh router's REST port this puts the file on the key, where any subscriber to the key receives it |
+| each finished slice, with `--pcap-publish <url> --pcap-key <key>` | `PUT <url>/<key>`, content type `application/vnd.tcpdump.pcap` for a pcap file: on a Zenoh router's REST port this puts the file on the key, where any subscriber to the key receives it |
 | what the tap did | the journal: `journalctl -u first-bite-tap@<name>` (one line per closed and per published slice) |
 
 A slice is closed when it covers `TAP_SLICE_SECONDS` of frame time, when it
-would pass `--pcap-slice-mb`, or when the link type of the frames changes. A
-link with no matching frames writes no file. A `PUT` that fails (connection
-refused, an HTTP error status) is retried `--pcap-publish-retries` times
-(default 5), 2 s apart and doubling; a slice that still fails stays on disk,
-in the ring. `{host}` in the key is replaced by the host name.
+would pass `--pcap-slice-mb`, counted before compression, or, for pcap, when the
+link type of the frames changes. A link with no matching frames writes no file.
+A `PUT` that fails (connection refused, an HTTP error status) is retried
+`--pcap-publish-retries` times (default 5), 2 s apart and doubling; a slice that
+still fails stays on disk, in the ring. `{host}` in the key is replaced by the
+host name.
+
+`--pcap-format pcapng` writes slices that name the interface of each frame, so
+the two directions of a breakout tap stay apart; their names end in `.pcapng`.
+`--pcap-compress` makes slices smaller for a slow link, and adds `.gz`, `.zst`
+or `.lz4` to their names. The thread that reads the frames also compresses them,
+so frames that arrive faster than it compresses are lost: watch the loss
+counters in [docs/tap.md](../../docs/tap.md#knowing-whether-frames-were-lost).
+
+| `--pcap-compress` | Frames read and written per second | Size | Content type of the `PUT` |
+|---|---|---|---|
+| `none` | 1,700,000 | 100 % | `application/vnd.tcpdump.pcap`; `application/octet-stream` for pcapng |
+| `lz4` | 1,080,000 | 49 % | `application/octet-stream` |
+| `zstd` | 158,000 | 47 % | `application/zstd` |
+| `gzip` | 45,000 | 48 % | `application/gzip` |
+
+Measured on one virtual machine, reading 1,000,000 generated frames from a file:
+579 bytes on average, half of each repeated text and half random.
 
 The same options work in a normal `mind` run: with `--pcap-dir` and without
 `--tap-only`, `mind` decodes and publishes records as usual and also writes

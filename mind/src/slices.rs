@@ -1,30 +1,36 @@
-//! Capture to rotating pcap files ("slices") and publish each finished slice.
+//! Capture to rotating capture files ("slices") and publish each finished
+//! slice.
 //!
 //! Every frame `mind` reads, after the BPF filter, is written to the current
 //! slice under `--pcap-dir`. A slice is closed when it has covered
 //! `--pcap-slice-seconds` or would pass `--pcap-slice-mb`, and the newest
 //! `--pcap-keep` finished slices are kept; older ones are deleted. A slice
-//! being written ends in `.pcap.part` and is renamed to `.pcap` when it is
-//! closed, so nothing reads a half-written file.
+//! being written ends in `.part` and is renamed when it is closed, so nothing
+//! reads a half-written file. Slices are pcap files unless
+//! `--pcap-format` and `--pcap-compress` say otherwise.
 //!
 //! With `--pcap-publish`, each finished slice is sent with an HTTP `PUT` to
 //! `<url>/<key>`, the REST interface of a Zenoh router (a local island), with
-//! content type `application/vnd.tcpdump.pcap`. A failed `PUT` is retried with
+//! the content type [`content_type`] gives. A failed `PUT` is retried with
 //! a doubling wait; a slice that still fails stays on disk, in the ring.
 
+use crate::cap::output;
+use crate::cli::{CaptureFormat, CompressKind};
 use crate::source::{CaptureStats, Frame, FrameSource, LinkType, SourceError};
+use capfile::pcap_file::pcap::PcapTsResolution;
+use capfile::{CompressedWriter, NewCapture, NewPacket, Record, ToPcap, Writer};
 use chrono::{DateTime, Utc};
 use log::{info, warn};
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The content type a published slice carries.
+/// The content type of a published pcap slice.
 pub const PCAP_CONTENT_TYPE: &str = "application/vnd.tcpdump.pcap";
-/// The snapshot length written in each file header: frames are written whole.
+/// The snapshot length of each interface: frames are written whole.
 const SNAPLEN: u32 = 262_144;
 const PART: &str = ".part";
 
@@ -32,24 +38,108 @@ const PART: &str = ".part";
 #[derive(Debug, Clone)]
 pub struct SliceOptions {
     pub dir: PathBuf,
-    /// File names are `<prefix>-<UTC time>-<sequence>.pcap`.
+    /// File names are `<prefix>-<UTC time>-<sequence>.pcap`, or with the
+    /// endings of `format` and `compress`.
     pub prefix: String,
     /// Close a slice once it has covered this long. `None`: no time limit.
     pub seconds: Option<u64>,
-    /// Close a slice before it would pass this many bytes. `None`: no limit.
+    /// Close a slice before it would pass this many bytes, counted before
+    /// compression. `None`: no limit.
     pub max_bytes: Option<u64>,
     /// Finished slices kept on disk; older ones are deleted.
     pub keep: usize,
+    pub format: CaptureFormat,
+    pub compress: CompressKind,
 }
 
 struct OpenSlice {
-    file: BufWriter<File>,
+    file: output::Out,
+    records: Records,
     part: PathBuf,
     path: PathBuf,
     started: SystemTime,
     bytes: u64,
     link: LinkType,
     frames: u64,
+}
+
+/// Makes the records of one slice from its frames.
+struct Records {
+    new: NewCapture,
+    to_pcap: Option<ToPcap>,
+    /// The interfaces described, by number.
+    interfaces: Vec<(Option<String>, LinkType)>,
+}
+
+impl Records {
+    /// For a file that starts with `frame`, and the records that come before
+    /// its packets.
+    fn new(
+        format: CaptureFormat,
+        frame: &Frame<'_>,
+    ) -> Result<(Self, Vec<Record>), capfile::Error> {
+        let (new, described) = NewCapture::new(network(frame.link), SNAPLEN, frame.interface)?;
+        let mut records = Records {
+            new,
+            to_pcap: match format {
+                CaptureFormat::Pcapng => None,
+                CaptureFormat::Pcap => Some(ToPcap::new(PcapTsResolution::MicroSecond)),
+                CaptureFormat::PcapNano => Some(ToPcap::new(PcapTsResolution::NanoSecond)),
+            },
+            interfaces: vec![(frame.interface.map(String::from), frame.link)],
+        };
+        let mut head = Vec::new();
+        for r in described {
+            head.extend(records.converted(r)?);
+        }
+        if let Some(convert) = &mut records.to_pcap {
+            head.extend(convert.header()?);
+        }
+        Ok((records, head))
+    }
+
+    /// The records that `frame` adds to the file.
+    fn add(&mut self, frame: &Frame<'_>) -> Result<Vec<Record>, capfile::Error> {
+        let mut records = Vec::new();
+        let known = self
+            .interfaces
+            .iter()
+            .position(|(name, link)| name.as_deref() == frame.interface && *link == frame.link);
+        let interface = match known {
+            Some(n) => n as u32,
+            None => {
+                let link = network(frame.link);
+                let (n, r) = self.new.interface(link, SNAPLEN, frame.interface)?;
+                self.interfaces
+                    .push((frame.interface.map(String::from), frame.link));
+                records.extend(self.converted(r)?);
+                n
+            }
+        };
+        let time = frame.timestamp.duration_since(UNIX_EPOCH);
+        let packet = self.new.packet(&NewPacket {
+            time: time.unwrap_or_default(),
+            data: frame.data,
+            interface,
+            ..Default::default()
+        })?;
+        records.extend(self.converted(packet)?);
+        Ok(records)
+    }
+
+    fn converted(&mut self, r: Record) -> Result<Vec<Record>, capfile::Error> {
+        match &mut self.to_pcap {
+            None => Ok(vec![r]),
+            Some(convert) => convert.add(&r),
+        }
+    }
+}
+
+fn io_error(e: capfile::Error) -> io::Error {
+    match e {
+        capfile::Error::Io(e) => e,
+        e => io::Error::other(e),
+    }
 }
 
 /// Writes frames to the current slice and rotates.
@@ -65,6 +155,22 @@ fn network(link: LinkType) -> u32 {
         LinkType::Ethernet => 1,
         LinkType::RawIp => 101,
     }
+}
+
+impl OpenSlice {
+    /// Writes the records of one frame.
+    fn write(&mut self, records: &[Record]) -> io::Result<()> {
+        for r in records {
+            self.file.write(r).map_err(io_error)?;
+        }
+        self.bytes += size(records);
+        self.frames += 1;
+        Ok(())
+    }
+}
+
+fn size(records: &[Record]) -> u64 {
+    records.iter().map(|r| r.bytes().len() as u64).sum()
 }
 
 impl SliceWriter {
@@ -88,7 +194,6 @@ impl SliceWriter {
     /// slice is cut by the frames' own timestamps, so a replayed file is cut
     /// the same way every time.
     pub fn write(&mut self, frame: &Frame<'_>) -> io::Result<()> {
-        let record = 16 + frame.data.len() as u64;
         if let Some(open) = &self.current {
             let too_old = self.options.seconds.is_some_and(|seconds| {
                 frame
@@ -96,32 +201,26 @@ impl SliceWriter {
                     .duration_since(open.started)
                     .is_ok_and(|age| age >= Duration::from_secs(seconds))
             });
-            let too_big = self
-                .options
-                .max_bytes
-                .is_some_and(|max| open.frames > 0 && open.bytes + record > max);
-            if too_old || too_big || open.link != frame.link {
+            // A pcap file holds one link type.
+            let other_link = open.link != frame.link && open.records.to_pcap.is_some();
+            if too_old || other_link {
                 self.finish()?;
             }
         }
-        if self.current.is_none() {
-            self.open(frame.timestamp, frame.link)?;
+        if let Some(open) = &mut self.current {
+            let records = open.records.add(frame).map_err(io_error)?;
+            let full = self
+                .options
+                .max_bytes
+                .is_some_and(|max| open.bytes + size(&records) > max);
+            if !full {
+                return open.write(&records);
+            }
+            self.finish()?;
         }
-        let open = self.current.as_mut().expect("opened above");
-        let since = frame
-            .timestamp
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let length = frame.data.len() as u32;
-        open.file
-            .write_all(&(since.as_secs() as u32).to_le_bytes())?;
-        open.file.write_all(&since.subsec_micros().to_le_bytes())?;
-        open.file.write_all(&length.to_le_bytes())?;
-        open.file.write_all(&length.to_le_bytes())?;
-        open.file.write_all(frame.data)?;
-        open.bytes += record;
-        open.frames += 1;
-        Ok(())
+        let open = self.open(frame)?;
+        let records = open.records.add(frame).map_err(io_error)?;
+        open.write(&records)
     }
 
     /// Close the slice if it has covered its time by `now`, so a quiet link
@@ -139,44 +238,59 @@ impl SliceWriter {
         Ok(())
     }
 
-    fn open(&mut self, started: SystemTime, link: LinkType) -> io::Result<()> {
+    fn open(&mut self, frame: &Frame<'_>) -> io::Result<&mut OpenSlice> {
+        let (records, head) = Records::new(self.options.format, frame).map_err(io_error)?;
         self.sequence += 1;
-        let time: DateTime<Utc> = started.into();
+        let time: DateTime<Utc> = frame.timestamp.into();
         let name = format!(
-            "{}-{}-{:06}.pcap",
+            "{}-{}-{:06}{}{}",
             self.options.prefix,
             time.format("%Y%m%dT%H%M%SZ"),
-            self.sequence
+            self.sequence,
+            match self.options.format {
+                CaptureFormat::Pcap | CaptureFormat::PcapNano => ".pcap",
+                CaptureFormat::Pcapng => ".pcapng",
+            },
+            match self.options.compress {
+                CompressKind::None => "",
+                CompressKind::Gzip => ".gz",
+                CompressKind::Zstd => ".zst",
+                CompressKind::Lz4 => ".lz4",
+            }
         );
         let path = self.options.dir.join(&name);
         let part = self.options.dir.join(format!("{name}{PART}"));
-        let mut file = BufWriter::new(File::create(&part)?);
-        file.write_all(&0xa1b2_c3d4u32.to_le_bytes())?;
-        file.write_all(&2u16.to_le_bytes())?;
-        file.write_all(&4u16.to_le_bytes())?;
-        file.write_all(&0i32.to_le_bytes())?;
-        file.write_all(&0u32.to_le_bytes())?;
-        file.write_all(&SNAPLEN.to_le_bytes())?;
-        file.write_all(&network(link).to_le_bytes())?;
-        self.current = Some(OpenSlice {
+        let file = BufWriter::new(File::create(&part)?);
+        let compression = output::compression(self.options.compress);
+        let mut file = Writer::new(CompressedWriter::new(file, compression));
+        for r in &head {
+            file.write(r).map_err(io_error)?;
+        }
+        Ok(self.current.insert(OpenSlice {
             file,
+            records,
             part,
             path,
-            started,
-            bytes: 24,
-            link,
+            started: frame.timestamp,
+            bytes: size(&head),
+            link: frame.link,
             frames: 0,
-        });
-        Ok(())
+        }))
     }
 
     /// Close the current slice, hand it to the publisher and trim the ring.
     pub fn finish(&mut self) -> io::Result<()> {
-        let Some(mut open) = self.current.take() else {
+        let Some(open) = self.current.take() else {
             return Ok(());
         };
-        open.file.flush()?;
-        drop(open.file);
+        // Closed before it is renamed.
+        drop(
+            open.file
+                .into_inner()
+                .finish()
+                .map_err(io_error)?
+                .into_inner()?,
+        );
         fs::rename(&open.part, &open.path)?;
         info!(
             "pcap slice {} closed: {} frames, {} bytes",
@@ -214,7 +328,19 @@ impl Drop for SliceWriter {
     }
 }
 
-/// Finished slices of `prefix` in `dir`, oldest first.
+/// The endings of finished slices, in every format.
+const ENDINGS: [&str; 8] = [
+    ".pcap",
+    ".pcap.gz",
+    ".pcap.zst",
+    ".pcap.lz4",
+    ".pcapng",
+    ".pcapng.gz",
+    ".pcapng.zst",
+    ".pcapng.lz4",
+];
+
+/// Finished slices of `prefix` in `dir`, in any format, oldest first.
 pub fn finished_slices(dir: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(Result::ok)
@@ -222,13 +348,38 @@ pub fn finished_slices(dir: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with(&format!("{prefix}-")) && name.ends_with(".pcap")
-                })
+                .and_then(|name| name.strip_prefix(prefix)?.strip_prefix('-'))
+                .is_some_and(is_slice)
         })
         .collect();
     found.sort();
     Ok(found)
+}
+
+/// Whether `rest`, a file name after its prefix, is a slice's:
+/// `20260304T120000Z-000001.pcap`, or with another ending.
+fn is_slice(rest: &str) -> bool {
+    let digits = |s: &str, at_least| s.len() >= at_least && s.bytes().all(|b| b.is_ascii_digit());
+    let parts = || {
+        let (time, rest) = rest.split_once("Z-")?;
+        let (day, time) = time.split_once('T')?;
+        let (number, _) = rest.split_once('.')?;
+        let ending = &rest[number.len()..];
+        Some(digits(day, 8) && digits(time, 6) && digits(number, 6) && ENDINGS.contains(&ending))
+    };
+    parts().unwrap_or(false)
+}
+
+/// The content type a slice is published with, by its file name. Neither
+/// pcapng nor LZ4 has a registered one; a reader knows both by their first
+/// bytes.
+pub fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("pcap") => PCAP_CONTENT_TYPE,
+        Some("gz") => "application/gzip",
+        Some("zst") => "application/zstd",
+        _ => "application/octet-stream",
+    }
 }
 
 /// A frame source that also writes every frame it yields to a slice. The
@@ -434,7 +585,7 @@ fn publish_loop(
         loop {
             let outcome = client
                 .put(&url)
-                .header(reqwest::header::CONTENT_TYPE, PCAP_CONTENT_TYPE)
+                .header(reqwest::header::CONTENT_TYPE, content_type(&path))
                 .body(body.clone())
                 .send()
                 .map_err(|e| e.without_url().to_string())

@@ -1,9 +1,10 @@
 //! Rotating pcap slices and their publisher. Every frame is built by hand.
 
 use etherparse::PacketBuilder;
+use mind::cli::{CaptureFormat, CompressKind};
 use mind::slices::{
-    check_publish, expand_key, finished_slices, PublishOptions, SliceOptions, SlicePublisher,
-    SliceWriter, PCAP_CONTENT_TYPE,
+    check_publish, content_type, expand_key, finished_slices, PublishOptions, SliceOptions,
+    SlicePublisher, SliceWriter, PCAP_CONTENT_TYPE,
 };
 use mind::{FileCapture, Frame, FrameSource, LinkType};
 use std::fs;
@@ -50,6 +51,8 @@ fn options(dir: &Path) -> SliceOptions {
         seconds: Some(60),
         max_bytes: None,
         keep: 100,
+        format: CaptureFormat::Pcap,
+        compress: CompressKind::None,
     }
 }
 
@@ -349,4 +352,152 @@ fn mind_tap_only_writes_slices_from_a_capture_file() {
         .map(|path| read_pcap(path).1.len())
         .collect();
     assert_eq!(counts, vec![2, 2, 1]);
+}
+
+/// What `mind cap info --json` says of a file.
+fn info(path: &Path) -> serde_json::Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_mind"))
+        .args(["cap", "info", "--json"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()[0].clone()
+}
+
+#[test]
+fn a_pcapng_slice_names_each_interface_once() {
+    let dir = scratch("pcapng");
+    let data = udp_frame(b"x");
+    {
+        let mut writer = SliceWriter::new(
+            SliceOptions {
+                format: CaptureFormat::Pcapng,
+                ..options(&dir)
+            },
+            None,
+        )
+        .unwrap();
+        for (second, interface, link) in [
+            (0, "tap0", LinkType::Ethernet),
+            (1, "tap1", LinkType::RawIp),
+            (2, "tap0", LinkType::Ethernet),
+            (60, "tap1", LinkType::RawIp),
+        ] {
+            let interface = Some(interface);
+            let frame = Frame {
+                interface,
+                link,
+                ..frame(&data, second)
+            };
+            writer.write(&frame).unwrap();
+        }
+    }
+    let slices = finished_slices(&dir, "tap").unwrap();
+    assert_eq!(slices.len(), 2, "{slices:?}");
+    let names = |report: &serde_json::Value| -> Vec<(String, u64)> {
+        let interfaces = report["interfaces"].as_array().unwrap().iter();
+        interfaces
+            .map(|i| {
+                let name = i["name"].as_str().unwrap().to_string();
+                (name, i["packets"].as_u64().unwrap())
+            })
+            .collect()
+    };
+    let first = info(&slices[0]);
+    assert_eq!(first["format"], "pcapng");
+    assert_eq!(names(&first), [("tap0".into(), 2), ("tap1".into(), 1)]);
+    assert_eq!(names(&info(&slices[1])), [("tap1".into(), 1)]);
+}
+
+#[test]
+fn slices_are_compressed_and_named_for_it() {
+    let data = udp_frame(&[0; 1000]);
+    for (format, compress, ending, says) in [
+        (CaptureFormat::Pcap, CompressKind::Gzip, ".pcap.gz", "gzip"),
+        (
+            CaptureFormat::PcapNano,
+            CompressKind::Zstd,
+            ".pcap.zst",
+            "zstd",
+        ),
+        (
+            CaptureFormat::Pcapng,
+            CompressKind::Lz4,
+            ".pcapng.lz4",
+            "lz4",
+        ),
+    ] {
+        let dir = scratch(ending);
+        {
+            let mut writer = SliceWriter::new(
+                SliceOptions {
+                    format,
+                    compress,
+                    keep: 2,
+                    ..options(&dir)
+                },
+                None,
+            )
+            .unwrap();
+            for second in 0..240 {
+                writer.write(&frame(&data, second)).unwrap();
+            }
+        }
+        let slices = finished_slices(&dir, "tap").unwrap();
+        assert_eq!(slices.len(), 2, "{slices:?}");
+        for slice in &slices {
+            assert!(slice.to_str().unwrap().ends_with(ending), "{slice:?}");
+            let report = info(slice);
+            assert_eq!(report["compression"], says);
+            assert_eq!(report["packets"], 60);
+            assert!(fs::metadata(slice).unwrap().len() < 10_000, "{slice:?}");
+        }
+    }
+}
+
+#[test]
+fn the_ring_holds_only_its_own_slices() {
+    let dir = scratch("ring");
+    fs::create_dir_all(&dir).unwrap();
+    let older = "tap-20200101T000000Z-000001.pcapng.zst";
+    let others = [
+        "tap-notes.pcap",
+        "tap-b-20200101T000000Z-000001.pcap",
+        "tap-20200101T000000Z-000001.pcap.part",
+        "tap-20200101T000000Z-000001.pcap.txt",
+    ];
+    for name in others.iter().chain([&older]) {
+        fs::write(dir.join(name), b"").unwrap();
+    }
+    assert_eq!(finished_slices(&dir, "tap").unwrap(), [dir.join(older)]);
+    let data = udp_frame(b"x");
+    {
+        let mut writer = SliceWriter::new(
+            SliceOptions {
+                keep: 1,
+                ..options(&dir)
+            },
+            None,
+        )
+        .unwrap();
+        writer.write(&frame(&data, 0)).unwrap();
+    }
+    assert!(!dir.join(older).exists());
+    for name in others {
+        assert!(dir.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn the_content_type_says_what_the_bytes_are() {
+    for (name, expected) in [
+        ("a.pcap", PCAP_CONTENT_TYPE),
+        ("a.pcap.gz", "application/gzip"),
+        ("a.pcapng.zst", "application/zstd"),
+        ("a.pcapng", "application/octet-stream"),
+        ("a.pcap.lz4", "application/octet-stream"),
+    ] {
+        assert_eq!(content_type(Path::new(name)), expected, "{name}");
+    }
 }

@@ -19,19 +19,52 @@ pub enum Direction {
     Outbound,
 }
 
-/// One section with one interface whose times count nanoseconds.
+/// A packet to write. The default has no bytes, and is of interface 0 at the
+/// start of 1970.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NewPacket<'a> {
+    pub time: Duration,
+    pub data: &'a [u8],
+    /// The number [`NewCapture::interface`] gave, or 0 for the first one.
+    pub interface: u32,
+    pub direction: Option<Direction>,
+    /// Its epb_packetid, which the draft asks to be unique to the packet.
+    pub id: Option<u64>,
+}
+
+/// One section whose interfaces' times count nanoseconds.
 pub struct NewCapture {
     parser: PcapNgParser,
+    interfaces: u32,
 }
 
 impl NewCapture {
-    /// The section header and the interface description the file starts
-    /// with, and the builder of its packets. A snaplen of 0 is no limit.
+    /// The section header and the first interface description, which the file
+    /// starts with, and the builder of its packets. A snaplen of 0 is no
+    /// limit.
     pub fn new(
         link_type: u32,
         snaplen: u32,
         interface_name: Option<&str>,
     ) -> Result<(Self, Vec<Record>), Error> {
+        let section = section_header(E)?;
+        let (_, parser) = PcapNgParser::new(section.bytes()).map_err(|e| crate::malformed(0, e))?;
+        let mut new = NewCapture {
+            parser,
+            interfaces: 0,
+        };
+        let (_, interface) = new.interface(link_type, snaplen, interface_name)?;
+        Ok((new, vec![section, interface]))
+    }
+
+    /// Another interface: its number and its description, which goes before
+    /// its packets.
+    pub fn interface(
+        &mut self,
+        link_type: u32,
+        snaplen: u32,
+        name: Option<&str>,
+    ) -> Result<(u32, Record), Error> {
         let link_type = u16::try_from(link_type).map_err(|_| {
             Error::Unencodable(format!(
                 "link type {link_type} is wider than a pcapng interface's 16 bits"
@@ -41,50 +74,47 @@ impl NewCapture {
         body.extend(put_u16(E, link_type));
         body.extend(put_u16(E, 0));
         body.extend(put_u32(E, snaplen));
-        if let Some(name) = interface_name {
+        if let Some(name) = name {
             option(&mut body, 2, name.as_bytes())?; // if_name
         }
         option(&mut body, 9, &[9])?; // if_tsresol: 10^-9 s
         option(&mut body, 0, &[])?;
-
-        let section = section_header(E)?;
-        let (_, parser) = PcapNgParser::new(section.bytes()).map_err(|e| crate::malformed(0, e))?;
-        let mut new = NewCapture { parser };
-        let interface = new.record(framed(E, 1, &body))?;
-        Ok((new, vec![section, interface]))
+        let record = self.record(framed(E, 1, &body))?;
+        let number = self.interfaces;
+        self.interfaces += 1;
+        Ok((number, record))
     }
 
-    /// An enhanced packet block for a whole packet. `id` is its epb_packetid,
-    /// which the draft asks to be unique to the packet.
-    pub fn packet(
-        &mut self,
-        time: Duration,
-        data: &[u8],
-        direction: Option<Direction>,
-        id: Option<u64>,
-    ) -> Result<Record, Error> {
+    /// An enhanced packet block for a whole packet.
+    pub fn packet(&mut self, p: &NewPacket<'_>) -> Result<Record, Error> {
+        if p.interface >= self.interfaces {
+            return Err(Error::Unencodable(format!(
+                "the packet names interface {}, not described",
+                p.interface
+            )));
+        }
         let too_big = |what: &str| Error::Unencodable(format!("the packet's {what} does not fit"));
-        let nanos = u64::try_from(time.as_nanos()).map_err(|_| too_big("time"))?;
-        let len = u32::try_from(data.len()).map_err(|_| too_big("length"))?;
-        let mut body = Vec::with_capacity(32 + padded(data.len()));
-        body.extend(put_u32(E, 0)); // interface
+        let nanos = u64::try_from(p.time.as_nanos()).map_err(|_| too_big("time"))?;
+        let len = u32::try_from(p.data.len()).map_err(|_| too_big("length"))?;
+        let mut body = Vec::with_capacity(44 + padded(p.data.len()));
+        body.extend(put_u32(E, p.interface));
         body.extend(put_u32(E, (nanos >> 32) as u32));
         body.extend(put_u32(E, nanos as u32));
         body.extend(put_u32(E, len));
         body.extend(put_u32(E, len));
-        body.extend_from_slice(data);
-        body.resize(20 + padded(data.len()), 0);
-        if let Some(d) = direction {
+        body.extend_from_slice(p.data);
+        body.resize(20 + padded(p.data.len()), 0);
+        if let Some(d) = p.direction {
             let flags = match d {
                 Direction::Inbound => 1,
                 Direction::Outbound => 2,
             };
             option(&mut body, 2, &put_u32(E, flags))?; // epb_flags
         }
-        if let Some(id) = id {
+        if let Some(id) = p.id {
             option(&mut body, 5, &id.to_le_bytes())?; // epb_packetid, in the order of E
         }
-        if direction.is_some() || id.is_some() {
+        if p.direction.is_some() || p.id.is_some() {
             option(&mut body, 0, &[])?;
         }
         self.record(framed(E, 6, &body))

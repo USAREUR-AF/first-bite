@@ -42,9 +42,12 @@ line per record, and the last line of a capture-file run is a count:
 rotating pcap files: `<prefix>-<UTC time>-<n>.pcap`, one per
 `--pcap-slice-seconds` (default 60), optionally cut by `--pcap-slice-mb`, the
 newest `--pcap-keep` (default 60) kept. A slice being written ends in `.part`.
+`--pcap-format pcapng` writes pcapng, which names the interface of each frame
+and keeps times in nanoseconds; `--pcap-compress gzip|zstd|lz4` compresses the
+slices. [`capfile`](../capfile) writes them.
 `--pcap-publish <url> --pcap-key <key>` sends each finished slice with an HTTP
 `PUT` to `<url>/<key>`, the REST port of a Zenoh router such as the local
-island, content type `application/vnd.tcpdump.pcap`, retried on failure;
+island, content type `application/vnd.tcpdump.pcap` for a pcap file, retried on failure;
 `{host}` in the key is the host name. `--tap-only` does only that: no decoding,
 no records, no record socket. [`deployment/tap`](../deployment/tap/README.md)
 runs it as a systemd service and says where the data goes; the code is

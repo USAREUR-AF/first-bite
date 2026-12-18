@@ -4,7 +4,7 @@ mod vectors;
 
 use std::time::Duration;
 
-use capfile::{Direction, NewCapture, Writer};
+use capfile::{Direction, NewCapture, NewPacket, Writer};
 use vectors::{epb, idb, shb, Order, END_OF_OPTIONS};
 
 const O: Order = Order::Little;
@@ -23,7 +23,14 @@ fn a_built_file_has_the_draft_layout() {
         (b"abcd", Some(Direction::Outbound), Some(0x0102)),
         (b"a", None, Some(0)),
     ] {
-        w.write(&new.packet(t, data, direction, id).expect("builds"))
+        let packet = NewPacket {
+            time: t,
+            data,
+            direction,
+            id,
+            ..Default::default()
+        };
+        w.write(&new.packet(&packet).expect("builds"))
             .expect("writes");
     }
     let ts = 5_000_000_007;
@@ -55,7 +62,44 @@ fn what_the_fields_cannot_hold_is_refused() {
     assert!(NewCapture::new(65536, 0, None).is_err());
     assert!(NewCapture::new(1, 0, Some(&"n".repeat(65536))).is_err());
     let (mut new, _) = NewCapture::new(1, 0, None).expect("builds");
-    assert!(new
-        .packet(Duration::from_secs(1 << 40), b"", None, None)
-        .is_err());
+    let late = NewPacket {
+        time: Duration::from_secs(1 << 40),
+        ..Default::default()
+    };
+    assert!(new.packet(&late).is_err());
+    let elsewhere = NewPacket {
+        interface: 1,
+        ..Default::default()
+    };
+    assert!(new.packet(&elsewhere).is_err());
+}
+
+#[test]
+fn a_section_holds_packets_of_several_interfaces() {
+    let (mut new, head) = NewCapture::new(1, 0, Some("a")).expect("builds");
+    let mut w = Writer::new(Vec::new());
+    for r in &head {
+        w.write(r).expect("writes");
+    }
+    let (number, record) = new.interface(1, 9, Some("b")).expect("builds");
+    assert_eq!(number, 1);
+    w.write(&record).expect("writes");
+    for interface in [1, 0] {
+        let packet = NewPacket {
+            interface,
+            data: b"abcd",
+            ..Default::default()
+        };
+        w.write(&new.packet(&packet).expect("builds"))
+            .expect("writes");
+    }
+    let expected = [
+        shb(O, &[]),
+        idb(O, 0, &[(2, b"a"), (9, &[9]), END_OF_OPTIONS]),
+        idb(O, 9, &[(2, b"b"), (9, &[9]), END_OF_OPTIONS]),
+        epb(O, 1, 0, b"abcd", 4, &[]),
+        epb(O, 0, 0, b"abcd", 4, &[]),
+    ]
+    .concat();
+    assert_eq!(w.into_inner(), expected);
 }

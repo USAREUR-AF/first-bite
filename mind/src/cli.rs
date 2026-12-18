@@ -75,9 +75,9 @@ pub struct Opt {
     #[arg(long)]
     pub activate_subpubs: bool,
 
-    /// Also write every captured frame (after --filter) to rotating pcap files
-    /// in this directory: `<prefix>-<UTC time>-<n>.pcap`. A file being
-    /// written ends in `.pcap.part`.
+    /// Also write every captured frame (after --filter) to rotating capture
+    /// files in this directory: `<prefix>-<UTC time>-<n>.pcap`. A file being
+    /// written ends in `.part`.
     #[arg(long, value_name = "DIR")]
     pub pcap_dir: Option<PathBuf>,
 
@@ -90,13 +90,24 @@ pub struct Opt {
     )]
     pub pcap_slice_seconds: u64,
 
-    /// Also close a pcap slice before it would pass this many MiB.
+    /// Also close a pcap slice before it would pass this many MiB, counted
+    /// before compression.
     #[arg(long, value_name = "MIB", requires = "pcap_dir")]
     pub pcap_slice_mb: Option<u64>,
 
     /// Finished pcap slices kept on disk; the oldest beyond this are deleted.
     #[arg(long, value_name = "N", default_value_t = 60, requires = "pcap_dir")]
     pub pcap_keep: usize,
+
+    /// The slices' format. pcapng names the interface of each frame, and its
+    /// files end in .pcapng.
+    #[arg(long, value_name = "FORMAT", value_enum, default_value_t = CaptureFormat::Pcap, requires = "pcap_dir")]
+    pub pcap_format: CaptureFormat,
+
+    /// Compress the slices, which then also end in .gz, .zst or .lz4. The
+    /// thread that reads the frames does the compressing.
+    #[arg(long, value_name = "KIND", value_enum, default_value_t = CompressKind::None, requires = "pcap_dir")]
+    pub pcap_compress: CompressKind,
 
     /// File name prefix of the pcap slices.
     #[arg(

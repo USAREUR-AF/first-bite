@@ -11,7 +11,7 @@ pub mod headers;
 mod hexdump;
 mod import;
 mod merge;
-mod output;
+pub(crate) mod output;
 mod pattern;
 pub mod time;
 mod time_format;
