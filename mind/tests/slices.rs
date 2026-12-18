@@ -669,3 +669,33 @@ fn a_limited_source_ends_after_its_duration() {
     assert!(frames > 0);
     assert!(started.elapsed() >= Duration::from_millis(200));
 }
+
+#[test]
+fn a_late_frame_stays_in_its_aligned_slice() {
+    let dir = scratch("late-aligned");
+    let data = udp_frame(b"x");
+    let mut aligned = options(&dir);
+    aligned.aligned = true;
+    let mut writer = SliceWriter::new(aligned, None).unwrap();
+    let count = || finished_slices(&dir, "tap").unwrap().len();
+    // The minute ends 40 seconds after the first frame.
+    let boundary = at(40);
+    writer.write(&frame(&data, 0)).unwrap();
+    writer.tick(boundary).unwrap();
+    writer.tick(boundary + Duration::from_millis(5)).unwrap();
+    let late = Frame {
+        timestamp: boundary - Duration::from_millis(1),
+        ..frame(&data, 0)
+    };
+    writer.write(&late).unwrap();
+    assert_eq!(count(), 0);
+    writer.write(&frame(&data, 40)).unwrap();
+    assert_eq!(count(), 1);
+    // A quiet link still closes its slice.
+    writer.tick(at(100)).unwrap();
+    assert_eq!(count(), 1);
+    writer.tick(at(101)).unwrap();
+    let slices = finished_slices(&dir, "tap").unwrap();
+    let counts: Vec<usize> = slices.iter().map(|path| read_pcap(path).1.len()).collect();
+    assert_eq!(counts, [2, 1]);
+}
