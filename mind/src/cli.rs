@@ -140,6 +140,35 @@ pub enum Command {
     /// Survey an unknown sensor's traffic from a capture file or, for a set
     /// time, an interface: talkers, ARP, flows, payload shapes. Sends nothing.
     Discover(DiscoverOpt),
+    /// Work with capture files: pcap and pcapng, compressed with gzip,
+    /// Zstandard or LZ4 or not.
+    Cap(CapOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapOpt {
+    #[command(subcommand)]
+    pub action: CapAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CapAction {
+    /// Report what each capture file holds: its type and compression,
+    /// encapsulation, packets, sizes, times and rates, interfaces, comments,
+    /// name resolution records and SHA-256.
+    Info(CapInfoOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapInfoOpt {
+    /// The capture files. A file that cannot be read is reported on standard
+    /// error, the others are still reported, and the exit status is 1.
+    #[arg(value_name = "FILE", required = true)]
+    pub files: Vec<PathBuf>,
+
+    /// Print the reports as one JSON array, with raw values.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]

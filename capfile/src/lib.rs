@@ -24,8 +24,10 @@ pub use pcap_file;
 
 mod annotations;
 mod compression;
+mod summary;
 pub use annotations::{Address, NameRecord, ProcessThread};
 pub use compression::{decompress, CompressedWriter, Compression};
+pub use summary::{InterfaceSummary, Summary};
 
 /// The two capture file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -64,6 +64,16 @@ JSON, `--dictionary` to decode flows on a dictionary's ports. The root
 [README](../README.md#discovering-an-unknown-sensor) lists what it reports;
 the code is [`src/discover.rs`](src/discover.rs).
 
+## Capture files
+
+`mind cap info <file>...` reports what each capture file holds: its type and
+compression, encapsulation, packets, sizes, earliest and latest packet times,
+duration and rates, whether the packets are in time order, interfaces,
+capture and packet comments, name resolution records and SHA-256; `--json`
+for one JSON array. pcap and pcapng files are read, compressed with gzip,
+Zstandard or LZ4 or not, through the [`capfile`](../capfile) crate. The code
+is [`src/cap.rs`](src/cap.rs).
+
 ## Frame sources
 
 | Source | Selected by | Reads |
@@ -76,6 +86,7 @@ the code is [`src/discover.rs`](src/discover.rs).
 
 | File | What |
 |---|---|
+| [`src/cap.rs`](src/cap.rs) | `mind cap`: capture file reports |
 | [`src/cli.rs`](src/cli.rs) | command-line options |
 | [`src/main.rs`](src/main.rs) | start-up: environment file, dictionary, publishers, sinks, the run loop |
 | [`src/source.rs`](src/source.rs) | `FrameSource` and its three implementations |

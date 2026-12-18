@@ -1,6 +1,7 @@
 //! first-bite process control: capture frames, decode them against a
 //! dictionary, publish the records.
 
+pub mod cap;
 pub mod cli;
 pub mod decap;
 pub mod dictionary;
