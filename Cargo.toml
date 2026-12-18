@@ -19,10 +19,12 @@ license = "Apache-2.0"
 repository = "https://github.com/USAREUR-AF/first-bite"
 # The crates are built from this workspace, not published to crates.io.
 publish = false
-# The oldest Rust that builds every crate here; ci.yml (workspace-msrv)
-# checks it. The AWS SDK crates set it. bite holds its own, lower one: it is
+# The oldest Rust that builds every crate here with any feature but the AWS
+# object-storage sink (mind's default `aws`): the fuzz build and the fabric
+# features need no more. The AWS SDK crates require 1.94.1 of their own.
+# ci.yml (workspace-msrv) checks both. bite holds its own, lower one: it is
 # embedded in other projects.
-rust-version = "1.94.1"
+rust-version = "1.88"
 
 [workspace.dependencies]
 bite = { path = "bite" }

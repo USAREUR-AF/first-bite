@@ -235,8 +235,9 @@ jobs:
         run: rustup toolchain install 1.85.1 --no-self-update --profile minimal
       - run: cargo +1.85.1 check -p bite --lib --no-default-features --locked
 
-  # Every crate holds the workspace's minimum Rust version (rust-version in
-  # Cargo.toml), with its default features and with the fabric features.
+  # Every crate builds at the workspace's minimum Rust version (rust-version in
+  # Cargo.toml) without the AWS sink, as the fuzz build and the fabric features
+  # use it; the default features, with the AWS SDK, build at the SDK's 1.94.1.
   workspace-msrv:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -248,10 +249,11 @@ jobs:
           persist-credentials: false
       - name: libpcap
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libpcap-dev
-      - name: Rust 1.94.1
-        run: rustup toolchain install 1.94.1 --no-self-update --profile minimal
+      - name: Rust 1.88.0 and 1.94.1
+        run: rustup toolchain install 1.88.0 1.94.1 --no-self-update --profile minimal
+      - run: cargo +1.88.0 check --workspace --all-targets --locked --no-default-features
+      - run: cargo +1.88.0 check --workspace --all-targets --locked --no-default-features --features mind/zenoh,mind/quic,mind/pqc,flow/goat,mind/goat-transformers,mind/azure
       - run: cargo +1.94.1 check --workspace --all-targets --locked
-      - run: cargo +1.94.1 check --workspace --all-targets --locked --features mind/zenoh,mind/quic,mind/pqc,flow/goat
 
   # The one check the branch ruleset requires from this workflow. The jobs
   # above are skipped when a change touches no code, and a skipped matrix job
