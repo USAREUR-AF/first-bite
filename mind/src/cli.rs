@@ -347,7 +347,7 @@ pub struct CapImportOpt {
     #[arg(short, long)]
     pub ascii: bool,
 
-    /// Groups of two to four bytes are in little-endian order.
+    /// Groups of two or more bytes are in little-endian order.
     #[arg(long)]
     pub little_endian: bool,
 
