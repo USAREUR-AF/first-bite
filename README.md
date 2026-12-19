@@ -544,7 +544,7 @@ not built. [docs/architecture.md](docs/architecture.md#beyond-ip) has the table.
 | [`flow/`](flow) | ZeroMQ publishers, sinks and transforms |
 | [`cotify/`](cotify) | Cursor-on-Target output |
 | [`dictionaries/`](dictionaries) | example dictionaries with vectors: [`ntp`](dictionaries/ntp) (real traffic you already have), [`weather-station`](dictionaries/weather-station) (every field type), [`vehicle-can`](dictionaries/vehicle-can) (frame identifier as discriminator, little-endian), [`glasshouse`](dictionaries/glasshouse) (transcribed from a document; the worked example) |
-| [`docs/`](docs) | [architecture](docs/architecture.md), [the record](docs/record.md), [dictionary format](docs/dictionary-format.md), [from an ICD to a dictionary](docs/icd-to-dictionary/README.md), [performance](docs/performance.md), [tap](docs/tap.md), [deployment](docs/deployment.md), [related projects](docs/related-projects.md), [illustrations](docs/img), [brief](docs/brief) |
+| [`docs/`](docs) | [architecture](docs/architecture.md), [the record](docs/record.md), [dictionary format](docs/dictionary-format.md), [from an ICD to a dictionary](docs/icd-to-dictionary/README.md), [performance](docs/performance.md), [tap](docs/tap.md), [deployment](docs/deployment.md), [related projects](docs/related-projects.md), [capabilities against Wireshark 5.0](docs/wireshark-parity.md), [illustrations](docs/img), [brief](docs/brief) |
 | [`site/`](site) | the documentation site; `make site` builds it |
 | [`deployment/`](deployment) | systemd unit, install script, log shipping |
 | [`mocks/`](mocks) | local stand-ins for the sinks |
