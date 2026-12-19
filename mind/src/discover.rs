@@ -85,8 +85,10 @@ fn nats(segment: &[u8]) -> Option<&[u8]> {
         b"HPUB" => (3..=4, 2),
         b"MSG" => (3..=4, 1),
         b"HMSG" => (4..=5, 2),
-        b"SUB" => (2..=3, 0),
-        b"UNSUB" => (1..=2, 0),
+        // With no length to check, a line of text such as "Sub total 5" would
+        // pass: these two count only in upper case, as clients write them.
+        b"SUB" if segment.starts_with(b"SUB") => (2..=3, 0),
+        b"UNSUB" if segment.starts_with(b"UNSUB") => (1..=2, 0),
         _ => return None,
     };
     let end = segment.windows(2).position(|w| w == b"\r\n")?;
