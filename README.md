@@ -275,7 +275,7 @@ mind discover capture.pcap --hosts /etc/hosts --oui /usr/share/ieee-data/oui.csv
 | talkers | each IPv4 source with its MAC addresses, packets and bytes |
 | ARP | who asks for whom, with the asker's MAC: addresses a sensor expects to find |
 | flows | every UDP and TCP flow: packets, packets per second, payload size range, multicast or broadcast destination, the first payload's leading bytes |
-| payload shape, per flow | ASTERIX (category, and blocks per datagram), Cursor-on-Target XML or protobuf (TAK protocol), NVG and other XML, JSON, NMEA 0183, MAVLink 2, DDS/RTPS, text, or the leading bytes of binary |
+| payload shape, per flow | ASTERIX (category, and blocks per datagram), Cursor-on-Target XML or protobuf (TAK protocol), NVG and other XML, JSON, NMEA 0183, MAVLink 2, DDS/RTPS, NATS with the shape of the message it carries, text, or the leading bytes of binary |
 | a goat-transformers pack | named when a shape matches one: `asterix-cat062`, `cot-xml`, `cot-protobuf`, `nvg`, `mavlink2` |
 | other traffic | EtherTypes that are not IPv4 or ARP (LLDP, IPv6, ...) and IP protocols that are not UDP or TCP |
 | with `--dictionary` | flows on a port an interface claims, decoded, with their message types counted |
