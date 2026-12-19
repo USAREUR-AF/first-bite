@@ -225,7 +225,8 @@ fn nats_is_recognised_with_what_it_carries() {
     for (segment, name) in [
         (&b"INFO {\"server_id\":\"a"[..], "NATS"),
         (b"CONNECT {\"verbose\":false}\r\nPING\r\n", "NATS"),
-        (b"sub feed.> 1\r\n", "NATS"),
+        (b"SUB feed.> 1\r\n", "NATS"),
+        (b"pub feed.a 0\r\n\r\n", "NATS"),
         (b"UNSUB 1\r\n", "NATS"),
         (b"PUB feed.a 0\r\n\r\n", "NATS"),
         (b"PUB feed.a 7\r\n{\"a\":1}\r\n", "NATS (JSON)"),
@@ -245,6 +246,8 @@ fn nats_is_recognised_with_what_it_carries() {
         (b"PUB a 99999999999999999999999\r\n", "text"),
         (b"PUB opens at eight\r\nand more", "text"),
         (b"CONNECT host:443 HTTP/1.1\r\n", "text"),
+        (b"Sub total 5\r\n", "text"),
+        (b"Unsub me\r\n", "text"),
         (b"PING\r\n", "text"),
     ] {
         let text = String::from_utf8_lossy(segment);
