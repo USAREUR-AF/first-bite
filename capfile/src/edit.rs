@@ -134,6 +134,19 @@ impl Tracker {
         &self.headers
     }
 
+    /// The LINKTYPE of `r`, a packet that was just added.
+    pub fn link_type(&self, r: &Record) -> Option<u32> {
+        let interface = match r.view() {
+            View::PcapPacket(_) => return self.pcap.map(|h| u32::from(h.datalink) & 0xFFFF),
+            View::Block(Block::EnhancedPacket(p)) => p.interface_id as usize,
+            View::Block(Block::Packet(p)) => usize::from(p.interface_id),
+            View::Block(Block::SimplePacket(_)) => 0,
+            _ => return None,
+        };
+        let interface = self.state.interfaces().get(interface)?;
+        Some(u32::from(interface.linktype))
+    }
+
     /// `r`, a pcap packet or an enhanced packet block read through this
     /// tracker, with `edit` applied. A packet the edit does not change is
     /// returned as it is.

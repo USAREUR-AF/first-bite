@@ -440,6 +440,34 @@ no look-around and no back-references. Lines without a match are counted on
 standard error; a match whose data cannot be read is reported and left out, and
 the exit status is then 1. The whole input is held in memory.
 
+`mind cap dump` prints packets as a hex dump with their text, UTF-8 included:
+
+```bash
+mind cap dump capture.pcapng 3 10-12                    # these packets, whole
+mind cap dump capture.pcapng --payload                  # what UDP and TCP carry
+mind cap dump capture.pcapng | mind cap import - copy.pcapng -t ISO
+```
+
+```text
+# packet 1: 192.0.2.10:4001 > 192.0.2.20:10110, 22 bytes of payload
+2026-03-04T12:00:00.000000000Z
+00000000  24 47 50 54 58 54 2c 48  c3 b6 68 65 20 31 32 20  |$GPTXT,Höhe 12 |
+00000010  c2 b5 6d 0d 0a 00                                 |µm...|
+```
+
+| Option of `dump` | Does |
+|---|---|
+| `PACKETS` | print only the listed packets (`7`, `4-9`) |
+| `-p`, `--payload` | print what UDP or TCP carries, with GRE and ERSPAN unwrapped; other packets are left out and counted on standard error |
+| `--vxlan-port`, `--geneve-port` | with `--payload`, unwrap these tunnels too |
+| `-a`, `--ascii` | show only ASCII characters in the text |
+
+A character is on the line where its first byte is. A control character, a byte
+that is not UTF-8 and a character that does not print by itself are dots.
+`import` reads the dump back with its captured bytes and times, but for packets
+without bytes; it takes the link type from `-l`, and puts headers on a payload
+with `-u` or `-T`.
+
 ## Write a dictionary
 
 Start from [`dictionaries/weather-station`](dictionaries/weather-station) and

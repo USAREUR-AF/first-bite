@@ -9,6 +9,7 @@ use datamodels::packets::{
     get_packet_metadata, PacketInfoWithParsedMessage, PacketMetadata, Port, RecordVersion,
 };
 use etherparse::{IpNumber, NetSlice, TransportSlice};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -184,6 +185,25 @@ impl Pipeline {
             (link, data) = (inner.1, inner.2);
         }
         Err(Skip::NotTransport)
+    }
+
+    /// The sender, the receiver and the payload of the UDP or TCP packet a
+    /// frame carries, if it carries one.
+    pub(crate) fn payload<'a>(
+        &self,
+        link: LinkType,
+        data: &'a [u8],
+    ) -> Option<(SocketAddr, SocketAddr, &'a [u8])> {
+        let found = self.locate(link, data).ok()?;
+        let ip = |bytes: &[u8]| match bytes.len() {
+            4 => <[u8; 4]>::try_from(bytes).ok().map(IpAddr::from),
+            _ => <[u8; 16]>::try_from(bytes).ok().map(IpAddr::from),
+        };
+        Some((
+            SocketAddr::new(ip(&found.source_ip)?, found.source_port),
+            SocketAddr::new(ip(&found.destination_ip)?, found.destination_port),
+            found.payload,
+        ))
     }
 
     /// Build the record for one frame.
