@@ -379,6 +379,8 @@ fn addresses_are_named_from_files() {
         error.contains("line 4: not an address and a name"),
         "{error}"
     );
+    // The byte order mark is not part of line 1's address.
+    assert!(!error.contains("line 1:"), "{error}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let expected = serde_json::json!([
         {"address": "192.0.2.9", "name": "collector"},
