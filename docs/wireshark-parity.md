@@ -46,8 +46,8 @@ exists yet. Each new capability gets its own architecture decision before it is 
 | Decryption secrets block (inject, extract, discard) | yes | Keys travel with the capture when a feed is TLS, WireGuard or ESP | capfile + keylog (new) | not built |
 | Process information blocks (Darwin PIB, custom PEN block), per-packet pid/tid option | yes | Pairs with process attribution | capfile | not built |
 | Custom blocks and options preserved on rewrite | yes | Files from other tools must survive a round trip | capfile | not built |
-| Read gzip, Zstandard, LZ4 compressed captures | yes | Published slices and archived captures arrive compressed | capfile | built (gzip, Zstandard); not built (LZ4) |
-| Write gzip and Zstandard (independent frames up to 4 MiB) | yes | Smaller slices over constrained links; frames keep random access | capfile + mind | built |
+| Read gzip, Zstandard, LZ4 compressed captures | yes | Published slices and archived captures arrive compressed | capfile | built |
+| Write gzip, Zstandard and LZ4 | yes | Smaller slices over constrained links; frames keep random access | capfile + mind | built |
 | Packet tags (text and URL tags from rules) | yes | Marks decoded messages of interest for the analyst and the record | capfile + dfilter (new) | not built |
 | Time shift, set timestamp, strict chronological order | yes | Fixing captures from boxes with a wrong clock | capfile | built |
 | Import hex dump (text2pcap, regex mode) | yes | ICD examples and vendor logs arrive as hex | capfile + bite authoring | built |
@@ -162,10 +162,10 @@ exists yet. Each new capability gets its own architecture decision before it is 
 | Capability | Relevant | Reason | Crate | State |
 |---|---|---|---|---|
 | tshark: read, decode, filter, output | yes | Same job as mind --pcap-file, extended with the outputs above | mind | partly built |
-| dumpcap | yes | Capture-only mode | mind --pcap-only | built |
+| dumpcap | yes | Capture-only mode | mind --tap-only | built |
 | editcap: split, select, time range, dedup (-d, -D, -w), chop, snaplen, encapsulation, comments, secrets, compress | yes | Dedup matters: SPAN of both directions duplicates frames | mind cap edit (capfile) | built but for secrets |
 | editcap error-probability fuzzing (-E) | yes | Robustness tests of bite | bite / fuzz | partly built (cargo fuzz targets) |
-| mergecap, reordercap, captype, capinfos | yes | Combining captures from several ports | mind cap (capfile) | built (`mind cap merge`, `mind cap info`, reorder in `mind cap edit`) |
+| mergecap, reordercap, captype, capinfos | yes | Combining captures from several ports | mind cap (capfile) | built (`mind cap merge`, `mind cap reorder`, `mind cap info`) |
 | text2pcap | yes | See hex import | mind cap import | built (`mind cap import`) |
 | randpkt, randpktdump | yes | Synthetic test captures | bite vectors + mind --mock | partly built (example pcap tool) |
 | sharkd (analysis daemon) | yes | Analysis on request, offered as a fabric queryable instead of JSON-RPC | mind | not built |
