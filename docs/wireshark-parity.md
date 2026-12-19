@@ -18,13 +18,13 @@ exists yet. Each new capability gets its own architecture decision before it is 
 | Capture on one or more interfaces | yes | Sensor links are mirrored on several ports | mind | built |
 | Capture filter (BPF / pcap-filter syntax), print compiled filter (-d) | yes | Already the way mind narrows a link; -d helps operators check a filter | mind | built |
 | Kernel buffer size (-B), capture-loss reports | yes | Drops on a busy feed must be visible | mind | built |
-| Snap length (-s), promiscuous on/off (-p) | yes | Header-only capture saves disk on video feeds | mind | built (snap length); not built (promiscuous off) |
+| Snap length (-s), promiscuous on/off (-p) | yes | Header-only capture saves disk on video feeds | mind | built (`--snaplen`, `--no-promiscuous`) |
 | Link type select and list (-y, -L), interface list (-D) | yes | Needed for SLL2, raw-IP and tunnel interfaces | mind | built |
 | Timestamp type select, nanosecond precision | yes | Sensor latency work needs hardware timestamps | mind | built (nanoseconds); not built (timestamp type, ADR 1376) |
 | Ring buffer: files, filesize, duration | yes | Long unattended captures on a capture box | mind | built (pcap slices: seconds, MiB, N kept) |
 | Ring buffer: clock-aligned interval, packet count | yes | Hourly files line up with record time | mind | built |
-| Autostop: duration, files, filesize, packets (-a, -c) | yes | Bounded captures for tests and surveys | mind | built |
-| Per-interface capture thread, packet/byte memory limits (-t, -N, -C) | yes | Multi-port capture without one port starving another | mind | built (frame and memory limits of the queue); not built (thread per interface) |
+| Autostop: duration, files, filesize, packets (-a, -c) | yes | Bounded captures for tests and surveys | mind | built (`--stop-seconds`, `--stop-slices`, `--stop-packets`; a size limit is `--stop-slices 1` with `--pcap-slice-mb`) |
+| Per-interface capture thread, packet/byte memory limits (-t, -N, -C) | yes | Multi-port capture without one port starving another | mind | built (a capture thread per interface, `--queue-frames`, `--queue-mb`) |
 | Per-second capture statistics (-S) | yes | Live rate check on a link | mind | built (`--stats-interval`) |
 | Capture comment (--capture-comment), interface name and description | yes | Records which link and why, inside the file | capfile + mind | built |
 | Process attribution (--process-info basic/full) | yes | Attributes host-local traffic (goat services on the capture box) to a process; mirrored traffic has none | mind (Linux) | designed, not built (ADR 1376) |
@@ -44,8 +44,8 @@ exists yet. Each new capability gets its own architecture decision before it is 
 | Packet comments and capture comments | yes | Analysts annotate decoded anomalies | capfile | built |
 | Name resolution block | yes | Carries host names with the capture to an offline analyst | capfile | built |
 | Decryption secrets block (inject, extract, discard) | yes | Keys travel with the capture when a feed is TLS, WireGuard or ESP | capfile + keylog (new) | not built |
-| Process information blocks (Darwin PIB, custom PEN block), per-packet pid/tid option | yes | Pairs with process attribution | capfile | not built |
-| Custom blocks and options preserved on rewrite | yes | Files from other tools must survive a round trip | capfile | not built |
+| Process information blocks (Darwin PIB, custom PEN block), per-packet pid/tid option | yes | Pairs with process attribution | capfile | partly built (`capfile` reads the per-packet process and thread option; nothing writes it or shows it; no process information blocks) |
+| Custom blocks and options preserved on rewrite | yes | Files from other tools must survive a round trip | capfile | built (pcapng to pcapng; pcap cannot hold them) |
 | Read gzip, Zstandard, LZ4 compressed captures | yes | Published slices and archived captures arrive compressed | capfile | built |
 | Write gzip, Zstandard and LZ4 | yes | Smaller slices over constrained links; frames keep random access | capfile + mind | built |
 | Packet tags (text and URL tags from rules) | yes | Marks decoded messages of interest for the analyst and the record | capfile + dfilter (new) | not built |
