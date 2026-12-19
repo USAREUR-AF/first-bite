@@ -5,8 +5,8 @@
 //! UDP and TCP flow with its packet count, sizes and rate, multicast and
 //! broadcast destinations, other EtherTypes, and the shape of each flow's
 //! payloads: ASTERIX (category and blocks), Cursor-on-Target XML or protobuf,
-//! other XML, JSON, NMEA 0183, MAVLink 2, DDS/RTPS, text, or the leading
-//! bytes. Where a shape matches a goat-transformers pack, the pack is named.
+//! other XML, JSON, NMEA 0183, MAVLink 2, DDS/RTPS, NATS with what it carries,
+//! text, or the leading bytes. Where a shape matches a goat-transformers pack, the pack is named.
 //! With a dictionary, flows on a port an interface claims are decoded and
 //! their message types counted.
 
@@ -68,8 +68,57 @@ fn printable(bytes: &[u8]) -> bool {
             .all(|&c| (32..127).contains(&c) || matches!(c, b'\t' | b'\n' | b'\r'))
 }
 
+/// What a segment that starts with a message of the NATS client protocol
+/// carries: the first message's payload, empty for a message that has none.
+/// PING, PONG, +OK and -ERR are not taken for NATS, as other text protocols
+/// have them too.
+fn nats(segment: &[u8]) -> Option<&[u8]> {
+    let space = segment.iter().position(|&b| b == b' ')?;
+    let name = segment[..space].to_ascii_uppercase();
+    // The options may be longer than the segment.
+    if matches!(name.as_slice(), b"INFO" | b"CONNECT") {
+        return segment[space + 1..].starts_with(b"{").then_some(&[]);
+    }
+    // The number of fields, and how many of the last ones are lengths.
+    let (fields, lengths) = match name.as_slice() {
+        b"PUB" => (2..=3, 1),
+        b"HPUB" => (3..=4, 2),
+        b"MSG" => (3..=4, 1),
+        b"HMSG" => (4..=5, 2),
+        b"SUB" => (2..=3, 0),
+        b"UNSUB" => (1..=2, 0),
+        _ => return None,
+    };
+    let end = segment.windows(2).position(|w| w == b"\r\n")?;
+    let line = std::str::from_utf8(segment.get(space + 1..end)?).ok()?;
+    let given: Vec<&str> = line.split_whitespace().collect();
+    if !fields.contains(&given.len()) {
+        return None;
+    }
+    let numbers = given[given.len() - lengths..]
+        .iter()
+        .map(|n| n.parse::<usize>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let (headers, total) = match numbers[..] {
+        [] => return Some(&[]),
+        [total] => (0, total),
+        [headers, total, ..] => (headers, total),
+    };
+    let body = &segment[end + 2..];
+    // The rest of a long message is in the segments after this one.
+    body[..total.min(body.len())].get(headers..).or(Some(&[]))
+}
+
 /// Classify one payload.
 pub fn classify(payload: &[u8]) -> Shape {
+    match nats(payload) {
+        Some([]) => shape("NATS", None),
+        Some(carried) => shape(format!("NATS ({})", content(carried).name), None),
+        None => content(payload),
+    }
+}
+
+fn content(payload: &[u8]) -> Shape {
     if let Some((category, blocks)) = asterix(payload) {
         let pack = (category == 62).then_some("asterix-cat062");
         let name = if blocks == 1 {

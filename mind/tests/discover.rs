@@ -221,6 +221,38 @@ fn shapes_are_recognised() {
 }
 
 #[test]
+fn nats_is_recognised_with_what_it_carries() {
+    for (segment, name) in [
+        (&b"INFO {\"server_id\":\"a"[..], "NATS"),
+        (b"CONNECT {\"verbose\":false}\r\nPING\r\n", "NATS"),
+        (b"sub feed.> 1\r\n", "NATS"),
+        (b"UNSUB 1\r\n", "NATS"),
+        (b"PUB feed.a 0\r\n\r\n", "NATS"),
+        (b"PUB feed.a 7\r\n{\"a\":1}\r\n", "NATS (JSON)"),
+        (b"PUB feed.a reply 8\r\n<event/>\r\n", "NATS (CoT XML)"),
+        (
+            b"MSG feed.a 1 900\r\n\x00\xff\x10",
+            "NATS (binary, leading bytes 00ff)",
+        ),
+        (b"HPUB a 12 16\r\nNATS/1.0\r\n\r\n[12]\r\n", "NATS (JSON)"),
+        (
+            b"HMSG a 1 b 12 16\r\nNATS/1.0\r\n\r\n[12]\r\n",
+            "NATS (JSON)",
+        ),
+        (b"HPUB a 12 4\r\nNATS/1.0\r\n\r\n", "NATS"),
+        // A message in a message is not followed.
+        (b"PUB a 14\r\nPUB b 2\r\n[]\r\n\r\n", "NATS (text)"),
+        (b"PUB a 99999999999999999999999\r\n", "text"),
+        (b"PUB opens at eight\r\nand more", "text"),
+        (b"CONNECT host:443 HTTP/1.1\r\n", "text"),
+        (b"PING\r\n", "text"),
+    ] {
+        let text = String::from_utf8_lossy(segment);
+        assert_eq!(classify(segment).name, name, "{text}");
+    }
+}
+
+#[test]
 fn a_capture_is_surveyed_as_json() {
     let path = capture("json");
     let dictionary = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dictionaries/weather-station");
