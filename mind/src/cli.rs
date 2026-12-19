@@ -311,6 +311,40 @@ pub enum CapAction {
     /// others are listed, and the exit status is 1: so it often is for the
     /// file dumpcap is still writing.
     Files(CapFilesOpt),
+    /// Print packets as a hex dump with their text, UTF-8 included. `mind cap
+    /// import -t ISO` reads the dump back with its bytes and times.
+    Dump(CapDumpOpt),
+}
+
+#[derive(Args, Debug)]
+pub struct CapDumpOpt {
+    /// The capture file to read: pcap or pcapng, compressed or not.
+    #[arg(value_name = "INFILE")]
+    pub input: PathBuf,
+
+    /// Print only these packets: numbers, counted from 1, and ranges such as
+    /// 4-9.
+    #[arg(value_name = "PACKETS", value_parser = crate::cap::time::parse_range)]
+    pub packets: Vec<(u64, u64)>,
+
+    /// Print only what UDP or TCP carries, with its addresses and ports. GRE
+    /// and ERSPAN are unwrapped. Other packets are left out and counted.
+    #[arg(short, long)]
+    pub payload: bool,
+
+    /// Unwrap VXLAN on this UDP destination port (commonly 4789). May be
+    /// given more than once.
+    #[arg(long, value_name = "PORT", requires = "payload")]
+    pub vxlan_port: Vec<u16>,
+
+    /// Unwrap Geneve on this UDP destination port (commonly 6081). May be
+    /// given more than once.
+    #[arg(long, value_name = "PORT", requires = "payload")]
+    pub geneve_port: Vec<u16>,
+
+    /// Show only ASCII characters in the text, and a dot for each other byte.
+    #[arg(short, long)]
+    pub ascii: bool,
 }
 
 #[derive(Args, Debug)]

@@ -14,6 +14,7 @@ use capfile::{Compression, Format, PacketEdit, Reader, Record, ToPcap, ToPcapNg,
 use sha2::{Digest, Sha256};
 
 use super::output::{close, compression, create, write_error, Out};
+use super::packet_data;
 use super::time::utc_compact;
 use crate::cli::{CapEditOpt, CaptureFormat};
 
@@ -367,17 +368,6 @@ impl Output {
             }
         }
         self.close()
-    }
-}
-
-/// The bytes a packet captured, if its record parsed.
-fn packet_data(r: &Record) -> Option<&[u8]> {
-    match r.view() {
-        View::PcapPacket(p) => Some(&p.data),
-        View::Block(Block::EnhancedPacket(p)) => Some(&p.data),
-        View::Block(Block::SimplePacket(p)) => Some(&p.data),
-        View::Block(Block::Packet(p)) => Some(&p.data),
-        _ => None,
     }
 }
 

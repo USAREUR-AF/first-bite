@@ -5,7 +5,9 @@
 //! copies a capture file with the changes the editcap manual page describes
 //! that are built here. `mind cap merge` and `mind cap reorder` follow the
 //! mergecap and reordercap manual pages, and `mind cap import` text2pcap's.
+//! `mind cap dump` prints packets as a hex dump.
 
+mod dump;
 mod edit;
 mod files;
 pub mod headers;
@@ -22,7 +24,8 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 use std::process::ExitCode;
 
-use capfile::{Compression, Format, Reader, Summary};
+use capfile::pcap_file::pcapng::Block;
+use capfile::{Compression, Format, Reader, Record, Summary, View};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -32,6 +35,7 @@ use time::{link_type_name, utc};
 pub fn run(opt: &CapOpt) -> ExitCode {
     match &opt.action {
         CapAction::Info(info) => run_info(info),
+        CapAction::Dump(opt) => done("dump", dump::run(opt)),
         CapAction::Edit(opt) => done("edit", edit::run(opt)),
         CapAction::Files(opt) => done("files", files::run(opt)),
         CapAction::Import(opt) => done("import", import::run(opt)),
@@ -291,6 +295,17 @@ fn compression_name(c: Compression) -> &'static str {
         Compression::Gzip => "gzip",
         Compression::Zstd => "zstd",
         Compression::Lz4 => "lz4",
+    }
+}
+
+/// The bytes a packet captured, if its record parsed.
+fn packet_data(r: &Record) -> Option<&[u8]> {
+    match r.view() {
+        View::PcapPacket(p) => Some(&p.data),
+        View::Block(Block::EnhancedPacket(p)) => Some(&p.data),
+        View::Block(Block::SimplePacket(p)) => Some(&p.data),
+        View::Block(Block::Packet(p)) => Some(&p.data),
+        _ => None,
     }
 }
 
