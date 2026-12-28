@@ -55,7 +55,7 @@ hmac = "0.13"
 libc = "0.2"
 log = "0.4"
 pcap = "2"
-quick-xml = "0.42"
+quick-xml = "0.43"
 # Test certificates, made when the tests run: no key is kept in the tree.
 rcgen = "0.14"
 # `-no-provider`: reqwest brings no crypto library of its own; the TLS
